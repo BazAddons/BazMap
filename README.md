@@ -21,3 +21,7 @@ Use **/bazmap settings** to customize the map. BazGPS and BazQuest provide optio
 This repository contains the addon runtime. For development, copy the Tiles directory from the corresponding release into the checkout. See the bundled license and attribution files for third-party components and data.
 
 [Report an issue](https://github.com/BazAddons/BazMap/issues) | [Baz Addons](https://bazaddons.com)
+
+## License
+
+BazMap's original code, including v001, is available under the [MIT License](LICENSE). Third-party data, fonts, artwork and game assets retain their respective rights and licenses. See the bundled notices.
