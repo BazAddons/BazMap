@@ -1,0 +1,55 @@
+## Interface: 16001
+## Title: BazMap
+## Notes: Terrain map. Press M to open or type /bazmap settings.
+## Author: Baz4k
+## Version: 001
+## Category: Map
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+## SavedVariables: BazMapDB, BazErrorsDB
+## SavedVariablesPerCharacter: BazMapCharacter
+
+Libs/BazSettings.lua
+Libs/BazLauncher.lua
+Libs/BazShared.lua
+Libs/BazSkin.lua
+Libs/BazHost.lua
+Map.lua
+Style.lua
+Atlas.lua
+Subzones.lua
+ExploreData.lua
+Explore.lua
+ForeverServices.lua
+TownServices.lua
+TrainerData.lua
+Trainers.lua
+AmmoData.lua
+Ammunition.lua
+Services.lua
+Flights.lua
+FlightPaths.lua
+FlightPlan.lua
+Entrances.lua
+FloorData.lua
+BossHints.lua
+Floors.lua
+Transport.lua
+FleetData.lua
+Timetable.lua
+Sailings.lua
+Recorder.lua
+BoatDetail.lua
+AirDetail.lua
+Vessel.lua
+Fleet.lua
+Ferry.lua
+People.lua
+Group.lua
+GatherData.lua
+Gather.lua
+Layers.lua
+Sketch.lua
+QuestMap.lua
+Navigation.lua
+Viewer.lua
+Options.lua

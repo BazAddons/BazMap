@@ -1,0 +1,35 @@
+<Bindings>
+    <Binding name="BAZMAP_TOGGLE" header="BAZMAP" category="ADDONS">
+        if BazMap then BazMap:Command("map") end
+    </Binding>
+    <Binding name="BAZMAP_ME" category="ADDONS">
+        if BazMap then BazMap:Command("me") end
+    </Binding>
+    <Binding name="BAZMAP_SEARCH" category="ADDONS">
+        if BazMap then BazMap:Command("find") end
+    </Binding>
+    <Binding name="BAZMAP_PIN" category="ADDONS">
+        if BazMap then BazMap:Command("pin") end
+    </Binding>
+    <Binding name="BAZMAP_PINS" category="ADDONS">
+        if BazMap then BazMap:Command("pins") end
+    </Binding>
+    <Binding name="BAZMAP_FAVORITES" category="ADDONS">
+        if BazMap then BazMap:Command("favorites") end
+    </Binding>
+    <Binding name="BAZMAP_LAYERS" category="ADDONS">
+        if BazMap then BazMap:Command("layers") end
+    </Binding>
+    <Binding name="BAZMAP_QUIET" category="ADDONS">
+        if BazMap then BazMap:Command("quiet") end
+    </Binding>
+    <Binding name="BAZMAP_EXPLORE" category="ADDONS">
+        if BazMap then BazMap:Command("explore") end
+    </Binding>
+    <Binding name="BAZMAP_ARRIVE" category="ADDONS">
+        if BazMap then BazMap:Command("ship arrive") end
+    </Binding>
+    <Binding name="BAZMAP_DEPART" category="ADDONS">
+        if BazMap then BazMap:Command("ship depart") end
+    </Binding>
+</Bindings>
