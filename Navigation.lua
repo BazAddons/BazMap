@@ -481,13 +481,14 @@ function app.NewNavigation(view,book,places,actions)
     well:SetPoint("BOTTOMRIGHT",query,"BOTTOMRIGHT",-2,2)
     well:SetColorTexture(.028,.023,.018,1)
     local resultWidth=332
-    local results=S.window(bar,{width=resultWidth,height=180,close=false,opacity=.97,tabInset=116,
+    local results=S.window(bar,{width=resultWidth,height=180,close=false,opacity=.97,
         tabs={{id="all",name="All Pins"},{id="favorites",name="Favorites"}}})
     results:SetFrameLevel(bar:GetFrameLevel()+5)
+    -- Let the native top trim extend beyond the frame like the Layers window.
     results.divider=app.windowHost:CreateWindowDivider(results.bazGame,results.bazGame.TopEdge)
-    results.divider:SetPoint("BOTTOMLEFT",results,"BOTTOMLEFT",10,27)
-    results.divider:SetPoint("BOTTOMRIGHT",results,"BOTTOMRIGHT",-2,27)
-    results:SetPoint("TOPLEFT",bar,"BOTTOMLEFT",0,-10)
+    results.divider:SetPoint("BOTTOMLEFT",results,"BOTTOMLEFT",10,36)
+    results.divider:SetPoint("BOTTOMRIGHT",results,"BOTTOMRIGHT",-2,36)
+    results:SetPoint("TOPLEFT",bar,"BOTTOMLEFT",0,-13)
     results:Hide()
     local heading=text(results,12,S.gold,13,9,resultWidth-98)
     local count=text(results,12,S.mist,resultWidth-84,9,70,"RIGHT")
@@ -509,7 +510,7 @@ function app.NewNavigation(view,book,places,actions)
             GameTooltip:SetOwner(self,"ANCHOR_TOP")
             GameTooltip:SetText("Unexplored areas")
             GameTooltip:AddLine("Shade this character's remaining outdoor discoveries. Zoom in to see them.",1,1,1,true)
-            GameTooltip:AddLine("Edges are approximate. Adjust color and strength in Map view.",1,.82,0,true)
+            GameTooltip:AddLine("Edges are approximate. Adjust color and strength in Display settings.",1,.82,0,true)
             GameTooltip:Show()
         end)
         local function leave(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end
@@ -558,8 +559,8 @@ function app.NewNavigation(view,book,places,actions)
     local mode="search"
     local onlyFavorites=false
     local nearOrigin
-    local sortPins=S.button(results,"Near Me",88,21)
-    sortPins:SetPoint("TOPRIGHT",-31,-2)
+    local sortPins=S.button(results,"Near Me",88,24)
+    sortPins:SetPoint("BOTTOMRIGHT",results,"BOTTOMRIGHT",-10,7)
     sortPins:Hide()
     -- Freeze the origin until this view closes so moving cannot change
     -- the pin under the mouse or keyboard focus.
@@ -1116,27 +1117,34 @@ function app.NewNavigation(view,book,places,actions)
         local filtering=mode=="pins" and not routeHeading
         results.tabBar:SetShown(filtering)
         results.bazClose:SetShown(filtering)
-        results.divider:SetShown(filtering)
+        local emptyPins=filtering and #matches==0
+        results.divider:SetShown(filtering and not emptyPins)
         if filtering then results:SelectTab(onlyFavorites and "favorites" or "all") end
-        sortPins:SetShown(filtering)
+        sortPins:SetShown(filtering and #pins()>0)
         if filtering then sortPins:SetText(nearOrigin and "Reset Sort" or "Near Me") end
-        local inset=exploring and (detail and 156 or 86) or 0
+        local inset=filtering and not emptyPins and 94 or exploring and (detail and 156 or 86) or 0
+        -- Fit five pins even in the minimum 196-unit map viewport.
+        local height=filtering and math.min(26,math.max(22,math.floor(((nav.height or 300)-86)/5))) or 28
         local showCount=not (detail and resultWidth<430)
         count:SetShown(showCount)
         local reserved=inset+(showCount and #matches>0 and 70 or 0)
-        if narrowHeading~=reserved or results.pinLayout~=filtering then
+        if narrowHeading~=reserved or results.rowHeight~=height then
             narrowHeading=reserved
-            results.pinLayout=filtering
+            results.rowHeight=height
             heading:ClearAllPoints()
             heading:SetWidth(resultWidth-28-reserved)
             count:ClearAllPoints()
             local anchor=filtering and "BOTTOMLEFT" or "TOPLEFT"
-            heading:SetPoint(anchor,13,filtering and 9 or -7)
-            count:SetPoint(anchor,resultWidth-inset-84,filtering and 9 or -7)
-            local height=filtering and 24 or 28
+            heading:SetJustifyH(emptyPins and "CENTER" or "LEFT")
+            if emptyPins then
+                heading:SetPoint("CENTER",results,"CENTER",0,-12)
+            else
+                heading:SetPoint(anchor,13,filtering and 13 or -7)
+            end
+            count:SetPoint(anchor,resultWidth-inset-84,filtering and 13 or -7)
             for i,row in ipairs(rows) do
                 row:ClearAllPoints()
-                row:SetPoint("TOPLEFT",8,-28-(i-1)*height)
+                row:SetPoint("TOPLEFT",8,(filtering and -31 or -28)-(i-1)*height)
                 row:SetHeight(height)
             end
         end
@@ -1191,7 +1199,8 @@ function app.NewNavigation(view,book,places,actions)
             end
         end
         local shown=math.min(visible,#matches)
-        results:SetHeight(filtering and 63+shown*24 or math.max(44,34+shown*28))
+        -- Leave space for both corners even with zero or one result.
+        results:SetHeight(filtering and math.max(126,73+shown*height) or math.max(111,34+shown*height))
         clipLabels()
     end
     local function showFloor(item)
@@ -1880,7 +1889,7 @@ function app.NewNavigation(view,book,places,actions)
     clipLabels=function()
         journey:SetShown(plan~=nil and not results:IsShown() and not editor:IsShown() and not choosingLayers())
         local editing=editor:IsShown() and type(editor.pinLeft)=="number"
-        local bottom=results:IsShown() and (6+results:GetHeight())
+        local bottom=results:IsShown() and (9+results:GetHeight())
             or journey:IsShown() and 66 or choosingLayers() and 188 or 0
         for i=1,labelCount do
             local f=labels[i]

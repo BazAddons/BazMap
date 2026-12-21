@@ -111,6 +111,7 @@ function app.NewGather(view,book,actions)
                         local m=self.pool[self.count]
                         if not m then
                             m=view:CreateTexture(nil,"ARTWORK",nil,6)
+                            app.ink.roundMarker(view,m,true,"ARTWORK",6)
                             m.items={}
                             self.pool[self.count]=m
                         end
@@ -119,7 +120,9 @@ function app.NewGather(view,book,actions)
                         m.items[1],m.dx,m.dy,m.radius=p,x,y,rad
                         if m.art~=p.spec[6] then m.art=p.spec[6];m:SetTexture(m.art) end
                         m:SetSize(size,size)
-                        m:SetAlpha(min(1,(zoom-.13)*12))
+                        local alpha=min(1,(zoom-.13)*12)
+                        m:SetAlpha(alpha)
+                        app.ink.markerRim(m,alpha)
                         m:ClearAllPoints()
                         m:SetPoint("CENTER",view,"CENTER",x,-y)
                         m:Show()
@@ -144,7 +147,10 @@ function app.NewGather(view,book,actions)
                 end
             end
         end
-        for i=self.count+1,old do self.pool[i]:Hide() end
+        for i=self.count+1,old do
+            app.ink.markerRim(self.pool[i])
+            self.pool[i]:Hide()
+        end
     end
     return self
 end

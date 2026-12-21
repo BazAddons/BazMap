@@ -220,6 +220,7 @@ local player={}
 local tram=app.NewTram and app.NewTram(view,book,imagePoint)
 local function checkTram()
     player.inTram=nil
+    if tram then tram:sampleRider() end
     if tram and GetInstanceInfo then
         local ok,_,_,_,_,_,_,_,id=pcall(GetInstanceInfo)
         player.inTram=ok and readable(id) and id==369
@@ -270,6 +271,7 @@ local function refreshPlayer()
         if ok and n and w and n>=-160 and n<=150 and w>=-50 and w<=2550 then
             player.tram,player.instance,player.n,player.w=true,369,n,w
         end
+        tram:sampleRider(player.n,player.w,GetTime and GetTime())
         return
     end
     local ok,data,u,v,zone,x,y,id,n,w=pcall(sampleUnit,"player")
@@ -1000,7 +1002,6 @@ local function layoutFooter(full)
         b:SetPoint("LEFT",footer,"CENTER",offset,-3)
     end
 end
-local layoutMenu
 local sizing,moving=false,false
 local function finite(n)
     return type(n)=="number" and n==n and math.abs(n)<math.huge
@@ -1087,7 +1088,6 @@ local function resizeView(width,height)
     local overview=oldWidth and combined and not following and scale==minimumScale()
     W,H=width,height
     if perf.enabled then perf:layout() end
-    if layoutMenu then layoutMenu(height) end
     anchorX,dragX=nil,nil
     if oldWidth then
         local plan=nav and combined and not following and nav:flightPlan()
@@ -1463,14 +1463,9 @@ local function findMe(keepZoom)
 end
 if atlas then
     header:EnableMouse(true)
-    menu=CreateFrame("Frame",nil,footer,"InsetFrameTemplate")
-    menu:SetFrameLevel(view:GetFrameLevel()+8)
-    menu:SetWidth(178)
-    S.backing(menu)
-    menu:EnableMouse(true)
-    menu:Hide()
-    local maps=button("Maps",-34,79,function(_,which)
+    local maps=button("Maps",-34,79,function(self,which)
         if which=="RightButton" then return copyView(0,0) end
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
         nav:close();menu:SetShown(not menu:IsShown())
     end)
     maps:RegisterForClicks("RightButtonUp","LeftButtonUp")
@@ -1482,7 +1477,6 @@ if atlas then
         GameTooltip:Show()
     end)
     maps:SetScript("OnLeave",function() if GameTooltip:IsOwned(maps) then GameTooltip:Hide() end end)
-    menu:SetPoint("BOTTOM",maps,"TOP",0,5)
     local locate=button("Find Me",-121,81,function(_,which)
         if which=="RightButton" then return nav:search("hearthstone") end
         findMe(IsShiftKeyDown and IsShiftKeyDown())
@@ -1554,13 +1548,39 @@ if atlas then
             end
         end
     end
-    local menuRows={}
-    for i,p in ipairs(places) do
-        local key=p[2]
-        menuRows[i]=S.button(menu,p[1],168,24,function() jump(key) end)
+    local hasTools=app.NewExplorer or (app.NewSketch and view.CreateLine)
+    menu=S.window(footer,{title="Maps",width=384,height=hasTools and 192 or 156,
+        footerHeight=hasTools and 36 or 0,opacity=.98})
+    menu:SetFrameLevel(view:GetFrameLevel()+8)
+    menu:Hide()
+    menu:SetPoint("BOTTOM",maps,"TOP",0,5)
+    -- Keep the same destinations as search, grouped by the scale of the view.
+    local function column(title,x,keys)
+        local heading=S.text(menu,13,S.gold)
+        heading:SetPoint("TOPLEFT",menu,"TOPLEFT",x+7,-31)
+        for i,key in ipairs(keys) do
+            local row=CreateFrame("Button",nil,menu)
+            row:SetSize(174,24)
+            row:SetPoint("TOPLEFT",menu,"TOPLEFT",x,-49-24*(i-1))
+            local label=S.text(row,12,S.paper)
+            label:SetPoint("LEFT",row,"LEFT",7,0)
+            row:SetFontString(label)
+            for _,p in ipairs(places) do
+                if p[2]==key then row:SetText(p[1]);break end
+            end
+            local glow=row:CreateTexture(nil,"HIGHLIGHT")
+            glow:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+            glow:SetBlendMode("ADD")
+            glow:SetAlpha(.55)
+            glow:SetAllPoints(row)
+            row:SetScript("OnClick",function() jump(key) end)
+        end
     end
+    column("World & Continents",12,{"world","kalimdor","ek","maelstrom"})
+    column("Local Maps",198,{"elwynn","stormwind","drowned","zephras"})
     if app.NewExplorer then
-        menuRows[#menuRows+1]=S.button(menu,"Explore",168,24,function() nav:search("explore") end)
+        local explore=S.button(menu.footer,"Explore",174,24,function() nav:search("explore") end)
+        explore:SetPoint("LEFT",menu.footer,"LEFT",2,0)
     end
     if app.NewSketch and view.CreateLine then
         sketch=app.NewSketch(view,draw)
@@ -1572,16 +1592,8 @@ if atlas then
             dragX,anchorX,tapX,goal=nil,nil,nil,scale
             self:open(pin)
         end
-        menuRows[#menuRows+1]=S.button(menu,"Draw",168,24,function() sketch:start() end)
-    end
-    layoutMenu=function(height)
-        local step=min(25,floor((height-8)/#menuRows))
-        menu:SetHeight(step*#menuRows+8)
-        for i,b in ipairs(menuRows) do
-            b:ClearAllPoints()
-            b:SetHeight(step-1)
-            b:SetPoint("TOP",menu,"TOP",0,-4-step*(i-1))
-        end
+        local drawButton=S.button(menu.footer,"Draw",174,24,function() sketch:start() end)
+        drawButton:SetPoint("RIGHT",menu.footer,"RIGHT",-2,0)
     end
     nav=app.NewNavigation(view,book,places,{
         sketch=sketch,ferry=ferry,
@@ -1893,7 +1905,6 @@ frame:SetScript("OnUpdate",function(_,dt)
         return
     end
     animate(dt)
-    if tram and tram.active then tram:tick() end
     if ferry and ferry.enabled then
         local start=perf.enabled and perf.clock()
         ferry:tick(dt)
@@ -1974,6 +1985,7 @@ frame:SetScript("OnUpdate",function(_,dt)
         drawPlayer()
         readout()
     end
+    if tram and tram.active then tram:tick() end
     if perf.enabled then perf:tick(dt) end
 end)
 frame:RegisterEvent("DISPLAY_SIZE_CHANGED")

@@ -3,6 +3,44 @@ local _,app=...
 local S={}
 app.ink=S
 
+-- Item and spell art has square baked-in edges. Crop them and use the
+-- client's portrait mask. Pooled markers can switch back to atlas art.
+local circle="Interface\\CharacterFrame\\TempPortraitAlphaMask"
+function S.roundMarker(view,icon,round,layer,order)
+    if not view.CreateMaskTexture then return end
+    if round then
+        if not icon.circleMask then
+            local mask=view:CreateMaskTexture()
+            mask:SetTexture(circle,"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+            mask:SetAllPoints(icon)
+            icon.circleMask=mask
+            local rim=view:CreateTexture(nil,layer,nil,order-1)
+            rim:SetTexture(circle)
+            rim:SetVertexColor(.78,.58,.25)
+            rim:SetPoint("TOPLEFT",icon,"TOPLEFT",-1,1)
+            rim:SetPoint("BOTTOMRIGHT",icon,"BOTTOMRIGHT",1,-1)
+            icon.circleRim=rim
+        end
+        icon:SetTexCoord(.07,.93,.07,.93)
+        if not icon.round then icon:AddMaskTexture(icon.circleMask) end
+    elseif icon.round then
+        icon:RemoveMaskTexture(icon.circleMask)
+        icon.circleRim:Hide()
+        icon:SetTexCoord(0,1,0,1)
+    end
+    icon.round=round
+end
+
+function S.markerRim(icon,alpha)
+    if not icon.round then return end
+    if alpha then
+        icon.circleRim:SetAlpha(alpha)
+        icon.circleRim:Show()
+    else
+        icon.circleRim:Hide()
+    end
+end
+
 -- The standalone terrain preview loads just the viewer, without BazLib.
 if app.BazHost then
     local function migrate(db)

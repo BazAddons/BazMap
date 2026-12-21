@@ -517,16 +517,27 @@ function app.NewTransport(view,book,actions)
             m.stops,m.lines={},{}
             markers[count]=m
         end
-        if m.radius~=radius then m:SetSize(radius*2,radius*2);m.radius=radius end
         if m.mode~=p.kind then
+            m.artScale=1
             local atlas=icons[p.kind]
             if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+                app.ink.roundMarker(view,m,false)
                 m:SetAtlas(atlas,false)
+                -- The dungeon spiral fills only about half its atlas. Enlarge
+                -- the artwork inside the existing click and spacing budget.
+                if p.kind=="Dungeon" then m.artScale=1.5 end
             else
                 m:SetTexture(p.flight and "Interface\\TaxiFrame\\UI-Taxi-Icon-Green" or "Interface\\Icons\\"..fallback[p.kind])
                 m:SetTexCoord(0,1,0,1)
+                app.ink.roundMarker(view,m,not p.flight,"OVERLAY",-1)
             end
             m.mode=p.kind
+            m.radius=nil
+        end
+        if m.radius~=radius then
+            local size=radius*2*m.artScale
+            m:SetSize(size,size)
+            m.radius=radius
         end
         local faded=p.flight and app.flights:state(p.flight)~="Learned" or false
         if m.faded~=faded then
@@ -544,6 +555,7 @@ function app.NewTransport(view,book,actions)
         m.stops[1]=p
         m:ClearAllPoints()
         m:SetPoint("CENTER",view,"CENTER",x,-y)
+        app.ink.markerRim(m,opacity)
         m:Show()
         return m
     end
@@ -652,6 +664,7 @@ function app.NewTransport(view,book,actions)
         for i=1,math.max(old,count) do
             local m,badge=markers[i],badges[i]
             if i>count then
+                app.ink.markerRim(m)
                 m:Hide()
                 leader(m,false)
             end
@@ -659,9 +672,15 @@ function app.NewTransport(view,book,actions)
             if n>1 then
                 if not badge then
                     badge=app.ink.text(view,13,app.ink.gold,"RIGHT","OUTLINE")
-                    badge:SetPoint("BOTTOMRIGHT",m,"BOTTOMRIGHT",1,-1)
                     badge:SetDrawLayer("OVERLAY",0)
                     badges[i]=badge
+                end
+                -- Keep the count anchored to the interactive area, even
+                -- when this pooled texture switches between marker types.
+                if badge.anchorRadius~=m.radius then
+                    badge:ClearAllPoints()
+                    badge:SetPoint("BOTTOMRIGHT",m,"CENTER",m.radius+1,-m.radius-1)
+                    badge.anchorRadius=m.radius
                 end
                 if m.clusterSize~=n then badge:SetText(tostring(n)) end
                 -- Keep counts readable once the group can be clicked.
@@ -850,6 +869,32 @@ function app.NewTram(view,book,image)
         local f=(t-a[1])/(b[1]-a[1])
         return a[2]+f*(b[2]-a[2]),a[3]+f*(b[3]-a[3])
     end
+    -- The tunnel stretches instance yards, but the cars retain their length.
+    -- Confirm rail-speed motion before aligning the occupied train to the
+    -- rider. Standing on a platform or walking through the tunnel is not a ride.
+    function tram:sampleRider(n,w,now)
+        local track
+        if n and w and now then
+            if math.abs(n-4.5)<=12 then track=1
+            elseif math.abs(n+45.4)<=12 then track=2 end
+        end
+        if not track or track~=self.sampleTrack or now-self.sampleTime>1 then
+            self.sampleTrack,self.sampleTime,self.sampleW=track,now,w
+            self.occupied,self.riderW=nil,nil
+            return
+        end
+        local dt=now-self.sampleTime
+        if dt>=.15 then
+            local speed=math.abs(w-self.sampleW)/dt
+            self.sampleTime,self.sampleW=now,w
+            if speed>=16 and speed<=80 then
+                self.occupied,self.movingAt=track,now
+            elseif speed>80 or self.occupied and now-self.movingAt>.6 then
+                self.occupied=nil
+            end
+        end
+        self.riderW=self.occupied and w or nil
+    end
     function tram:tick()
         local now=self.active and app.timetable.now()
         if not now then
@@ -858,8 +903,10 @@ function app.NewTram(view,book,image)
             return
         end
         local a,b=self:positions(now)
-        if self.last==a then return end
-        self.last=a
+        if self.occupied==1 then a=self.riderW end
+        if self.occupied==2 then b=self.riderW end
+        if self.last==a and self.lastOther==b then return end
+        self.last,self.lastOther=a,b
         local width=self.unit*self.scale<.48 and 56 or 48
         strip(self,self.trains,1,4.5,distance(self,a),width,96,3)
         strip(self,self.trains,2,-45.4,distance(self,b),width,96,3)

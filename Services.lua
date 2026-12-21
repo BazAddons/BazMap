@@ -393,7 +393,12 @@ function app.NewServices(view,book,actions)
                 if icon.radius~=radius then icon:SetSize(radius*2,radius*2);icon.radius=radius end
                 if icon.opacity~=opacity then icon:SetAlpha(opacity);icon.opacity=opacity end
                 local texture=p.showAmmo and p.ammo.texture or textures[p.kind]
-                if icon.art~=texture then icon:SetTexture(texture);icon.art=texture end
+                if icon.art~=texture then
+                    icon:SetTexture(texture)
+                    icon.art=texture
+                    app.ink.roundMarker(view,icon,texture:find("Interface\\Icons\\",1,true)==1,"OVERLAY",1)
+                end
+                app.ink.markerRim(icon,opacity)
                 icon.dx,icon.dy,icon.location=x,y,p
                 icon.ax,icon.ay=x,y
                 indexIcon(icon,x,margin*2)
@@ -422,7 +427,7 @@ function app.NewServices(view,book,actions)
             local icon=pool[i]
             local group=icon.group
             if group.line then group.line:Hide() end
-            if i>count then icon:Hide() end
+            if i>count then app.ink.markerRim(icon);icon:Hide() end
             if i<=count and #group>1 then
                 if not group.badge then
                     local badge=app.ink.text(view,12,app.ink.gold,"RIGHT","OUTLINE")
