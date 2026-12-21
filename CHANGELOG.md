@@ -1,7 +1,8 @@
-## First public release for WoW Forever
+## BazMap v002
 
-Explore Azeroth and Zephras Isle with smooth terrain zoom, place search, custom pins and sketches. Plan flights, watch scheduled transports, browse dungeon floors and find outdoor group members.
+- Find settings and help in tabs, with tips alongside the controls.
+- Browse maps and saved pins in revised windows with clearer highlights.
+- Spot dungeon entrances more easily and follow your position on the Deeprun Tram.
+- Zoom in on Teldrassil to see more of the terrain beneath the canopy.
 
-Download **BazMap-v001.zip** below and extract the BazMap folder into Interface/AddOns. Press **M** or type **/bazmap**. The automatic source archives omit the map tiles.
-
-Transport times and boss locations are estimates. Gathering data is excluded.
+Download the BazMap ZIP and extract the BazMap folder into Interface/AddOns. The source archives omit terrain tiles.

@@ -47,14 +47,32 @@ jobs:
               print(archive, archive.stat().st_size)
           PY
       - name: Publish verified ZIP to GitHub
+        id: github_release
         if: github.ref_type == 'tag' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" .release/*.zip --verify-tag --notes-file CHANGELOG.md
-      - name: Publish to CurseForge
+      - name: Check Wago configuration
         if: github.ref_type == 'tag' && github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+        run: |
+          if [[ -n "$TOKEN" ]]; then
+            echo "WAGO_READY=yes" >> "$GITHUB_ENV"
+          else
+            echo "::warning::WAGO_API_TOKEN missing. Upload the GitHub ZIP manually."
+          fi
+      - name: Publish to Wago
+        if: env.WAGO_READY == 'yes'
         uses: BigWigsMods/packager@v2
         with:
-          args: -o -c
+          args: -o -c -p 0
+        env:
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+      - name: Publish to CurseForge
+        if: always() && !cancelled() && steps.github_release.outcome == 'success'
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -o -c -a 0
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
