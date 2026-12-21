@@ -16,10 +16,6 @@ local host=app.windowHost
 app.host=host
 BazMap=host
 if app.attachMapHelp then app.attachMapHelp(host) end
-host:AttachWindowIcon(app.mapChrome,"Interface\\Icons\\INV_Misc_Map_01",{
-    drag=app.mapChrome:GetScript("OnDragStart"),
-    stopDrag=app.mapChrome:GetScript("OnDragStop"),
-})
 
 local Section,Add,Button=host:NewSettingsSpec()
 

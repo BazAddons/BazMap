@@ -1,8 +1,6 @@
-## BazMap v002
+## BazMap v003
 
-- Find settings and help in tabs, with tips alongside the controls.
-- Browse maps and saved pins in revised windows with clearer highlights.
-- Spot dungeon entrances more easily and follow your position on the Deeprun Tram.
-- Zoom in on Teldrassil to see more of the terrain beneath the canopy.
+- A gravestone marks your body while you run back as a ghost. It disappears when you resurrect.
+- The windowed map now uses the same portrait frame as BazBags and the shared BazLib resize handle.
 
 Download the BazMap ZIP and extract the BazMap folder into Interface/AddOns. The source archives omit terrain tiles.

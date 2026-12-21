@@ -66,7 +66,7 @@ frame:SetPoint("CENTER")
 table.insert(UISpecialFrames,"BazMapWindow")
 local chrome
 if app.BazHost then
-    chrome=S.window(frame,{title="BazMap",onClose=function() frame:Hide() end})
+    chrome=S.window(frame,{title="BazMap",icon="Interface\\Icons\\INV_Misc_Map_01",onClose=function() frame:Hide() end})
 else
     chrome=CreateFrame("Frame",nil,frame,"PortraitFrameTemplate")
     chrome:EnableMouse(true)
@@ -240,10 +240,7 @@ local function rider()
     local id,n,w=world(zone,pos)
     if id==369 and (n~=0 or w~=0) then return n,w end
 end
-local function sampleUnit(unit)
-    local zone=C_Map.GetBestMapForUnit(unit)
-    if not readable(zone) then return end
-    local pos=C_Map.GetPlayerMapPosition(zone,unit)
+local function projectPosition(zone,pos)
     if not readable(pos) then return end
     local x,y=pos:GetXY()
     if not readable(x) or not readable(y) or not inside(x,y) or (x==0 and y==0) then return end
@@ -261,7 +258,71 @@ local function sampleUnit(unit)
     if not app.onTerrain(data,u,v) then return end
     return data,u,v,zone,x,y,id,n,w
 end
+local function sampleUnit(unit)
+    local zone=C_Map.GetBestMapForUnit(unit)
+    if readable(zone) then return projectPosition(zone,C_Map.GetPlayerMapPosition(zone,unit)) end
+end
+
+-- Remember the body even if the map is closed when the player releases.
+local corpse={}
+do
+    local function capture()
+        local zone=C_Map.GetBestMapForUnit("player")
+        if not readable(zone) then return end
+        corpse.zone=zone
+        corpse.data,corpse.u,corpse.v=projectPosition(zone,C_Map.GetPlayerMapPosition(zone,"player"))
+    end
+    local function locate()
+        if not (C_DeathInfo and C_DeathInfo.GetCorpseMapPosition) then return end
+        local function lookup(id)
+            return projectPosition(id,C_DeathInfo.GetCorpseMapPosition(id))
+        end
+        if corpse.zone then
+            local data,u,v=lookup(corpse.zone)
+            if data then return data,u,v end
+        end
+        -- A ghost can be in another zone, including after a UI reload.
+        local id=C_Map.GetBestMapForUnit("player")
+        for i=1,6 do
+            if not readable(id) or id<=0 then break end
+            if id~=corpse.zone then
+                local data,u,v=lookup(id)
+                if data then return data,u,v end
+            end
+            local info=C_Map.GetMapInfo(id)
+            if not readable(info) then break end
+            id=info.parentMapID
+        end
+    end
+    function corpse:reset()
+        self.zone,self.data,self.nextCheck=nil,nil,nil
+    end
+    function corpse:update(event)
+        if event=="PLAYER_DEAD" then
+            self:reset()
+            pcall(capture)
+        elseif event=="PLAYER_UNGHOST" then
+            self:reset()
+            return
+        end
+        if not UnitIsDeadOrGhost then return end
+        local dead=UnitIsDeadOrGhost("player")
+        if not readable(dead) then return end
+        if not dead then self:reset();return end
+        local now=GetTime and GetTime()
+        if not event and now and self.nextCheck and now<self.nextCheck then return end
+        self.nextCheck=now and now+.5
+        local ok,data,u,v=pcall(locate)
+        if ok and data then
+            self.data,self.u,self.v=data,u,v
+        elseif not self.data and UnitIsGhost then
+            local ghost=UnitIsGhost("player")
+            if readable(ghost) and not ghost then pcall(capture) end
+        end
+    end
+end
 local function refreshPlayer()
+    corpse:update()
     -- Closed-map ship commands can follow an instance change.
     if not frame:IsShown() then checkTram() end
     player.tram=nil
@@ -311,12 +372,32 @@ local function hidePlayer()
     playerDot:Hide()
     if nav then nav:playerAt() end
 end
+function corpse:draw()
+    if self.icon then self.icon:Hide() end
+    local part=self.data and partFor(self.data)
+    if not part then return end
+    local x,y=imagePoint(part,self.u,self.v)
+    if not onMap(x,y) then return end
+    local dx,dy=(x-cx)*scale,(cy-y)*scale
+    if math.abs(dx)>W/2 or math.abs(dy)>H/2 then return end
+    if not self.icon then
+        self.icon=view:CreateTexture(nil,"OVERLAY",nil,5)
+        self.icon:SetTexture("Interface\\AddOns\\BazMap\\Skin\\Assets\\Corpse")
+        self.icon:SetSize(36,36)
+    end
+    self.icon:ClearAllPoints()
+    self.icon:SetPoint("CENTER",view,"CENTER",dx,dy)
+    self.icon:Show()
+    return dx,dy
+end
 local function drawPlayer()
+    local gx,gy=corpse:draw()
     if not setting("showPlayer",true) then hidePlayer();return end
     local x,y=playerPoint()
     if x then
         local dx,dy=(x-cx)*scale,(cy-y)*scale
         if math.abs(dx)<=W/2 and math.abs(dy)<=H/2 then
+            if gx and math.abs(dx-gx)<1 and math.abs(dy-gy)<1 then hidePlayer();return end
             local icon=player.facing and arrow or playerDot
             if player.facing then
                 arrow:SetRotation(player.facing)
@@ -1065,6 +1146,7 @@ titleHit:SetPoint("TOPRIGHT",chrome,"TOPRIGHT",-64,0)
 titleHit:SetHeight(22)
 dragRegion(titleHit)
 dragRegion(chrome)
+if app.BazHost then dragRegion(chrome.bazIcon.portraitButton) end
 app.mapChrome=chrome
 if header then dragRegion(header) end
 local function frameFlight(plan)
@@ -1107,56 +1189,23 @@ frame:SetScript("OnSizeChanged",function(_,w,h)
     end
 end)
 
-local grip=CreateFrame("Frame",nil,chrome)
-grip:SetSize(28,28)
-grip:SetFrameLevel(footer:GetFrameLevel()+4)
-grip:SetPoint("BOTTOMRIGHT",chrome,"BOTTOMRIGHT",-5,5)
-grip:EnableMouse(true)
--- Diagonal grip bars with a shadow against the textured footer.
-for i=1,3 do
-    for j=0,1 do
-        local bar=grip:CreateTexture(nil,"ARTWORK",nil,j)
-        bar:SetSize(7*i,2)
-        bar:SetPoint("CENTER",grip,"BOTTOMRIGHT",-3-3*i,3+3*i+j)
-        bar:SetRotation(math.pi/4)
-        if j==0 then bar:SetColorTexture(.09,.05,.02,1)
-        else bar:SetColorTexture(1,.81,.47,1) end
-    end
-end
-grip:SetAlpha(.8)
-local function finishSizing()
-    if sizing then
-        frame:StopMovingOrSizing()
+local grip=app.windowHost:CreateWindowResizeGrip(frame,{
+    parent=chrome, above=footer,
+    canStart=function() return not fullscreen and not moving and not setting("lockWindow",false) end,
+    onStart=function()
+        anchorX,dragX,goal=nil,nil,scale
+        sizing=true
+    end,
+    onFinish=function()
         sizing=false
         saveWindow()
         resizeView(frame:GetWidth()-12,frame:GetHeight()-windowTrim)
-    end
-end
-grip:SetScript("OnMouseDown",function(_,which)
-    if which~="LeftButton" or fullscreen or moving or setting("lockWindow",false) then return end
-    anchorX,dragX,goal=nil,nil,scale
-    sizing=true
-    GameTooltip:Hide()
-    frame:StartSizing("BOTTOMRIGHT")
-end)
-grip:SetScript("OnMouseUp",function(_,which)
-    if which=="LeftButton" then finishSizing() end
-end)
-grip:SetScript("OnEnter",function(self)
-    self:SetAlpha(1)
-    if sizing then return end
-    GameTooltip:SetOwner(self,"ANCHOR_TOP")
-    GameTooltip:SetText(setting("lockWindow",false) and "Window locked in BazMap settings" or "Drag to resize the map")
-    GameTooltip:Show()
-end)
-grip:SetScript("OnLeave",function(self)
-    self:SetAlpha(.8)
-    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-end)
-grip:SetScript("OnHide",function(self)
-    finishSizing()
-    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-end)
+    end,
+    tooltip=function()
+        return setting("lockWindow",false) and "Window locked in BazMap settings" or "Drag to resize the map"
+    end,
+})
+local function finishSizing() grip:FinishSizing() end
 -- The portrait frame disappears in fullscreen. Keep the same stock arrow
 -- beside a close button in both layouts, independent of the map canvas.
 local windowControl=CreateFrame("Frame",nil,frame,"MaximizeMinimizeButtonFrameTemplate")
@@ -1991,10 +2040,18 @@ end)
 frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
 frame:RegisterEvent("UI_SCALE_CHANGED")
 frame:RegisterEvent("PLAYER_LOGOUT")
+frame:RegisterEvent("PLAYER_DEAD")
+frame:RegisterEvent("PLAYER_ALIVE")
+frame:RegisterEvent("PLAYER_UNGHOST")
 if nav then frame:RegisterEvent("PLAYER_ENTERING_WORLD") end
 if nav then pcall(frame.RegisterEvent,frame,"HEARTHSTONE_BOUND") end
 if nav and nav.group then frame:RegisterEvent("GROUP_ROSTER_UPDATE") end
 frame:SetScript("OnEvent",function(_,event)
+    if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
+        corpse:update(event)
+        if frame:IsShown() then drawPlayer() end
+        return
+    end
     if event=="PLAYER_REGEN_ENABLED" then
         frame:UnregisterEvent(event)
         chatLayer:update(frame:IsShown())
