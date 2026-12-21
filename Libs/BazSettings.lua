@@ -5493,8 +5493,11 @@ function BazUI:CreateWindow(opts)
     f:Hide()
     f:SetSize(opts.width or 420, opts.height or 300)
     f:SetPoint("CENTER", parent, "CENTER")
-    f:SetFrameStrata(opts.strata or "MEDIUM")
-    f:SetToplevel(true)
+    -- WoW raises the top-level ancestor of a clicked control, but only
+    -- within its own strata. Keep standalone windows alongside BazMap.
+    local standalone = parent == UIParent
+    f:SetFrameStrata(opts.strata or (standalone and "DIALOG" or parent:GetFrameStrata()))
+    f:SetToplevel(standalone)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     if opts.name and opts.escape ~= false then

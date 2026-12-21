@@ -523,9 +523,8 @@ function app.NewTransport(view,book,actions)
             if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
                 app.ink.roundMarker(view,m,false)
                 m:SetAtlas(atlas,false)
-                -- The dungeon spiral fills only about half its atlas. Enlarge
-                -- the artwork inside the existing click and spacing budget.
-                if p.kind=="Dungeon" then m.artScale=1.5 end
+                -- Scale both entrance spirals without changing click or spacing radii.
+                if p.kind=="Dungeon" or p.kind=="Raid" then m.artScale=1.5 end
             else
                 m:SetTexture(p.flight and "Interface\\TaxiFrame\\UI-Taxi-Icon-Green" or "Interface\\Icons\\"..fallback[p.kind])
                 m:SetTexCoord(0,1,0,1)
