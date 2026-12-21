@@ -26,7 +26,12 @@ jobs:
           fi
       - uses: BigWigsMods/packager@v2
         with:
-          args: -d
+          args: -d -z
+      - name: Include terrain outside the Git index
+        run: cp -R Tiles .release/BazMap/
+      - uses: BigWigsMods/packager@v2
+        with:
+          args: -c -d
       - name: Validate install archive
         run: |
           python3 - <<'PY'
