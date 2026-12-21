@@ -1,0 +1,55 @@
+name: Package and release BazMap
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore verified terrain and check public files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v001 -p BazMap-v001.zip -D "$RUNNER_TEMP"
+          python3 .github/terrain.py "$RUNNER_TEMP/BazMap-v001.zip"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            grep -Fx "## Version: $GITHUB_REF_NAME" BazMap.toc || grep -Fx "## Version: ${GITHUB_REF_NAME#v}" BazMap.toc
+          fi
+      - uses: BigWigsMods/packager@v2
+        with:
+          args: -d
+      - name: Validate install archive
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          archive, = Path(".release").glob("*.zip")
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              assert all(f.startswith("BazMap/") and "/.github/" not in f for f in z.namelist())
+              assert z.read("BazMap/GatherData.lua").decode().strip() == Path("GatherData.lua").read_text().strip()
+              assert sum(f.endswith(".blp") and f.startswith("BazMap/Tiles/") for f in z.namelist()) == 6004
+              assert "BazMap/BazMap.toc" in z.namelist()
+              print(archive, archive.stat().st_size)
+          PY
+      - name: Publish verified ZIP to GitHub
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" .release/*.zip --verify-tag --notes-file CHANGELOG.md
+      - name: Publish to CurseForge
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -c
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}

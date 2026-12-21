@@ -4,7 +4,7 @@ Explore Azeroth and Zephras Isle on a continuous, zoomable terrain map for World
 
 ## Install
 
-Download **BazMap-v001.zip** from [Releases](https://github.com/BazAddons/BazMap/releases/latest) and extract the BazMap folder into your Forever client's Interface/AddOns folder. GitHub's automatic source archives omit the terrain tiles. BazLib is bundled.
+Download **the BazMap ZIP** from [Releases](https://github.com/BazAddons/BazMap/releases/latest) and extract the BazMap folder into your Forever client's Interface/AddOns folder. GitHub's automatic source archives omit the terrain tiles. BazLib is bundled.
 
 ## Explore
 
