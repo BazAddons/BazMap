@@ -31,7 +31,7 @@ jobs:
         run: cp -R Tiles .release/BazMap/
       - uses: BigWigsMods/packager@v2
         with:
-          args: -c -d
+          args: -o -c -d
       - name: Validate install archive
         run: |
           python3 - <<'PY'
@@ -55,6 +55,6 @@ jobs:
         if: github.ref_type == 'tag' && github.event_name == 'push'
         uses: BigWigsMods/packager@v2
         with:
-          args: -c
+          args: -o -c
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
