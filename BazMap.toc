@@ -1,8 +1,10 @@
 ## Interface: 16001
-## Title: BazMap
+## Title: BazMap Interface
+## Dependencies: BazMapSD
+## OptionalDeps: BazMapHD
 ## Notes: Terrain map. Press M to open or type /bazmap settings.
 ## Author: Baz4k
-## Version: 004
+## Version: 005
 ## X-Wago-ID: qGY7Dl6g
 ## X-Curse-Project-ID: 1890387
 ## Category: Map
@@ -15,7 +17,7 @@ Libs/BazLauncher.lua
 Libs/BazShared.lua
 Libs/BazSkin.lua
 Libs/BazHost.lua
-Map.lua
+Maps.lua
 Style.lua
 Atlas.lua
 Subzones.lua

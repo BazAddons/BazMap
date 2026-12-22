@@ -697,8 +697,8 @@ end
 -- are the origins for local distances, with repeated tunnel spans in between.
 function app.NewTram(view,book,image)
     local tram={tiles={},trains={},joins={},shadows={}}
-    local shade="Interface\\AddOns\\BazMap\\Skin\\Assets\\TramShade.tga"
-    local file="Interface\\AddOns\\BazMap\\Skin\\Assets\\Deeprun.tga"
+    local shade="Interface\\AddOns\\BazMapSD\\Skin\\Assets\\TramShade.tga"
+    local file=(app.hdArt or "Interface\\AddOns\\BazMapSD\\Skin\\Assets\\").."Deeprun.tga"
     function tram:bind(parts)
         if not parts or not parts.city or not parts[2] then return end
         if self.part==parts[2] then return true end
@@ -929,7 +929,7 @@ function app.NewTram(view,book,image)
             self.water:Hide()
         end
         local water=self.water
-        if not water:IsShown() then water:SetTexture("Interface\\AddOns\\BazMap\\Tiles\\Ocean1.blp") end
+        if not water:IsShown() then water:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Ocean1.blp") end
         local k=2040/2048/51
         water:SetTexCoord(4/2048+(l*68-34)*k,4/2048+(r*68-34)*k,
                           4/2048+(t*68+4)*k,4/2048+(f*68+4)*k)

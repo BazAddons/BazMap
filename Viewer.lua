@@ -426,6 +426,49 @@ end
 -- for terrain brightness so exploration lines and all markers stay clear.
 -- The lower zoom level is opaque and
 -- the finer level fades over it, with 4 pixels of bleed outside every edge.
+-- Keep the twelve continent overview textures bound to fixed locations.
+-- WoW can load a new ARTWORK zoom level asynchronously. The BORDER layer
+-- stays aligned with the camera even when the foreground pool is recycled.
+local overview={}
+function overview:draw()
+    local used=0
+    if combined then
+        for n=1,2 do
+            local part=layers[n]
+            local data=part.data
+            local side=data.baseSide
+            local size=scale*part.width/side
+            local x0,y0=W/2+(part.x-cx)*scale,H/2+(part.y-cy)*scale
+            for j=0,math.ceil(side*data.aspect)-1 do
+                for i=0,math.ceil(side)-1 do
+                    used=used+1
+                    local tile=self[used]
+                    if not tile then
+                        tile=view:CreateTexture(nil,"BORDER")
+                        if tile.SetSnapToPixelGrid then tile:SetSnapToPixelGrid(false) end
+                        if tile.SetTexelSnappingBias then tile:SetTexelSnappingBias(0) end
+                        tile:SetTexture("Interface\\AddOns\\BazMapSD\\Tiles\\"..data.files["0_"..i.."_"..j])
+                        self[used]=tile
+                    end
+                    local x,y=x0+i*size,y0+j*size
+                    local left,right=max(0,x),min(W,x+size*min(1,side-i))
+                    local top,bottom=max(0,y),min(H,y+size*min(1,side*data.aspect-j))
+                    if left<right and top<bottom then
+                        local f=504/(512*size)
+                        tile:SetTexCoord(4/512+(left-x)*f,4/512+(right-x)*f,
+                            4/512+(top-y)*f,4/512+(bottom-y)*f)
+                        tile:ClearAllPoints()
+                        tile:SetPoint("TOPLEFT",view,"TOPLEFT",left,-top)
+                        tile:SetSize(right-left,bottom-top)
+                        tile:Show()
+                    else tile:Hide() end
+                end
+            end
+        end
+    end
+    for k=used+1,#self do self[k]:Hide() end
+end
+
 local pools={{},{},{},{},{},{}}
 local floorMask,maskWait
 -- Alternate Ironforge tiles omit only the static platform mesh. Both
@@ -434,16 +477,28 @@ local tramTiles={
     ["0_0_0"]=true,["1_1_0"]=true,["1_1_1"]=true,["2_3_1"]=true,["2_3_2"]=true,
     ["3_6_3"]=true,["3_6_4"]=true,["3_7_3"]=true,["3_7_4"]=true,
 }
+-- The optional 2048 textures share z5 footprints and proportional gutters.
+local hd=app.hd
+local function pickHD(map,i,j)
+    if not hd or not atlas then return end
+    local continent=map==atlas.east and "east" or map==atlas.west and "west"
+    local row=continent and hd[continent] and hd[continent][j+1]
+    if row and row:byte(i+1)==49 then
+        return "Interface\\AddOns\\BazMapHD\\Tiles\\"..continent.."_"..i.."_"..j..".blp"
+    end
+end
 local function paint(index,level,opacity,part,slot,clipPlatform)
     local pool=pools[slot]
     local map=part.data
     local aspect,baseSide=map.aspect,map.baseSide or 1
     local used=0
     if opacity>0 then
+        local useHD=hd and combined and level>map.maxLevel
+        if useHD then level=map.maxLevel end
         local side=baseSide*2^level
         local size=scale*part.width/side
         local dx,dy=(cx-part.x)*scale-W/2,(cy-part.y)*scale-H/2
-        local prefix="Interface\\AddOns\\BazMap\\Tiles\\Tilted\\"
+        local prefix="Interface\\AddOns\\BazMapSD\\Tiles\\Tilted\\"
         for j=max(0,floor(dy/size)),min(math.ceil(side*aspect)-1,floor((dy+H)/size)) do
             for i=max(0,floor(dx/size)),min(math.ceil(side)-1,floor((dx+W)/size)) do
                 used=used+1
@@ -456,8 +511,9 @@ local function paint(index,level,opacity,part,slot,clipPlatform)
                     pool[used]=tile
                 end
                 local z,col,row,u,v,step=level,i,j,4,4,504
+                local high=useHD and pickHD(map,i,j)
                 -- Sparse detail uses the matching quarter of the preceding zoom.
-                if level==map.maxLevel and map.detail[j+1] and map.detail[j+1]:byte(i+1)==48 then
+                if not high and level==map.maxLevel and map.detail[j+1] and map.detail[j+1]:byte(i+1)==48 then
                     z,col,row=level-1,floor(i/2),floor(j/2)
                     step=252
                     u,v=u+(i%2)*step,v+(j%2)*step
@@ -465,9 +521,13 @@ local function paint(index,level,opacity,part,slot,clipPlatform)
                 local across,fraction=min(1,side-i),min(1,side*aspect-j)
                 tile:SetTexCoord(u/512,(u+step*across)/512,v/512,(v+step*fraction)/512)
                 local id=z.."_"..col.."_"..row
-                local file=map.files and ("Interface\\AddOns\\BazMap\\Tiles\\"..map.files[id]) or (prefix..id.."."..map.extension)
+                local file=high or map.files and ("Interface\\AddOns\\BazMapSD\\Tiles\\"..map.files[id]) or (prefix..id.."."..map.extension)
                 if clipPlatform and tramTiles[id] then
-                    file="Interface\\AddOns\\BazMap\\Tiles\\forge_tram_"..id..".blp"
+                    file="Interface\\AddOns\\BazMapSD\\Tiles\\forge_tram_"..id..".blp"
+                end
+                if app.hdArt and atlas and map==atlas.forge and z==3 then
+                    local prefixHD=clipPlatform and tramTiles[id] and "forge_tram_" or "forge_"
+                    file=app.hdArt..prefixHD..id..".blp"
                 end
                 if tile.file~=file then tile:SetTexture(file);tile.file=file end
                 tile:SetAlpha(opacity)
@@ -523,7 +583,7 @@ local function paintCity(clipPlatform)
     if not floorMask then floorMask=view:CreateMaskTexture() end
     local mask=clipPlatform and "ForgeTramMask.tga" or "ForgeMask.tga"
     if cutaway.mask~=mask then
-        floorMask:SetTexture("Interface\\AddOns\\BazMap\\Skin\\Assets\\"..mask,"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        floorMask:SetTexture("Interface\\AddOns\\BazMapSD\\Skin\\Assets\\"..mask,"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
         cutaway.mask=mask
     end
     floorMask:ClearAllPoints()
@@ -622,7 +682,7 @@ local function placeStorm()
                 sheets[i]=sheet
             end
             if not sheet.bound then
-                sheet:SetTexture("Interface\\AddOns\\BazMap\\Tiles\\Storm"..(i-1)..".blp")
+                sheet:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Storm"..(i-1)..".blp")
                 sheet.bound=true
                 warmSheet(sheet)
             end
@@ -661,7 +721,7 @@ local function fringe(slot,vertical,start,finish,across,span,from,to,fade)
         offshore[slot]=sheet
     end
     if not sheet.bound then
-        sheet:SetTexture("Interface\\AddOns\\BazMap\\Tiles\\Ocean0.blp")
+        sheet:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Ocean0.blp")
         sheet.bound=true
     end
     local a,b=(lo-start)/(finish-start),(hi-start)/(finish-start)
@@ -740,7 +800,7 @@ local function placeOcean()
                 ocean[n]=sheet
             end
             if not sheet.bound then
-                sheet:SetTexture("Interface\\AddOns\\BazMap\\Tiles\\Ocean"..n..".blp")
+                sheet:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Ocean"..n..".blp")
                 sheet.bound=true
             end
             local factor=2040/2048/side
@@ -944,10 +1004,11 @@ local function draw()
             cx,cy=clamp(cx,halfX,1-halfX),clamp(cy,halfY,aspect-halfY)
         end
     end
-    local lod=clamp(math.log(scale*view:GetEffectiveScale()/(504*baseSide))/math.log(2)+.45,0,map.maxLevel)
+    local lod=clamp(math.log(scale*view:GetEffectiveScale()/(504*baseSide))/math.log(2)+.45,0,map.maxLevel+(hd and combined and 1 or 0))
     local level=floor(lod)
     local blend=clamp((lod-level-.4)/.6,0,1)
     layers[3]=nil
+    overview:draw()
     for i,part in ipairs(layers) do
         paint(0,level,1,part,2*i-1)
         paint(1,level+1,blend*blend*(3-2*blend),part,2*i)
@@ -1027,7 +1088,7 @@ end
 chart(map)
 local zoomLimits={wide=.75,close=1.5,extra=2}
 local function maximumScale()
-    return max(nativeWidth,W*6)*(zoomLimits[setting("zoomLimit","normal")] or 1)
+    return max(nativeWidth*(hd and combined and 4 or 1),W*6)*(zoomLimits[setting("zoomLimit","normal")] or 1)
 end
 local function placeScale(p)
     return clamp(min(W/p[5],H/p[6]),minimumScale(),maximumScale())

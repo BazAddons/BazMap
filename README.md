@@ -4,7 +4,9 @@ Explore Azeroth and Zephras Isle on a continuous, zoomable terrain map for World
 
 ## Install
 
-Download **the BazMap ZIP** from [Releases](https://github.com/BazAddons/BazMap/releases/latest) and extract the BazMap folder into your Forever client's Interface/AddOns folder. GitHub's automatic source archives omit the terrain tiles. BazLib is bundled.
+Install **BazMap** and its required [**BazMap SD Maps**](https://www.curseforge.com/wow/addons/bazmap-sd-maps) dependency. CurseForge installs it automatically. For manual installation, extract both ZIPs into your Forever client's Interface/AddOns folder. The folders should be named BazMap and BazMapSD.
+
+**BazMap HD Maps** is optional. Extract the HD download alongside the other folders as BazMapHD and restart WoW. BazMap automatically uses HD when the pack is enabled. Disable it to return to SD. Keep SD installed in both modes. Interface updates only require the small BazMap download. BazLib is bundled.
 
 ## Explore
 
@@ -18,7 +20,7 @@ Use **/bazmap settings** to customize the map. BazGPS and BazQuest provide optio
 
 ## Source
 
-This repository contains the addon runtime. For development, copy the Tiles directory from the corresponding release into the checkout. See the bundled license and attribution files for third-party components and data.
+This repository contains the addon runtime. For development, install BazMapSD alongside the checkout. Map.lua and the map artwork here are inputs to the separate SD package. See the bundled license and attribution files for third-party components and data.
 
 [Report an issue](https://github.com/BazAddons/BazMap/issues) | [Baz Addons](https://bazaddons.com)
 

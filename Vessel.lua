@@ -3,7 +3,7 @@
 local _,app=...
 if not app.atlas then return end
 local floor,abs,cos,sin,pi=math.floor,math.abs,math.cos,math.sin,math.pi
-local root="Interface\\AddOns\\BazMap\\Skin\\Assets\\"
+local root="Interface\\AddOns\\BazMapSD\\Skin\\Assets\\"
 local folder=root.."Ferry"
 -- Stormwind's parked ship spans about 103 yards from bowsprit to stern.
 -- The rendered hull and spars fill 94-95 of the 128 texels across a pose.
@@ -19,7 +19,7 @@ for _,name in ipairs({"Ferry","Zeppelin","Cutter"}) do
         files[i]=root..name..i..".blp"
     end
     local detailPages=name=="Ferry" and 16 or 8
-    for i=0,detailPages-1 do files[8+i]=root..name.."Detail"..i..".blp" end
+    for i=0,detailPages-1 do files[8+i]=(app.hdArt or root)..name.."Detail"..i..".blp" end
     models[name]=files
 end
 
@@ -176,7 +176,7 @@ function app.AttachVessel(self,view,model)
         local small=size<=(self.small and 48 or 42)
         if small~=self.small then
             self.small=small
-            if not air then self.wake:SetTexture(folder..(small and "FoamSmall.blp" or "Wake.blp")) end
+            if not air then self.wake:SetTexture(small and folder.."FoamSmall.blp" or (app.hdArt or root).."FerryWake.blp") end
         end
         -- Start on an ordinary sheet so a newly installed close-up file
         -- can load asynchronously, even when opening directly at a pier.

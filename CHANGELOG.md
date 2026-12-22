@@ -1,3 +1,9 @@
+## BazMap v005
+
+- Separated the interface from the terrain. CurseForge installs the required BazMap SD Maps dependency automatically.
+- Optional BazMap HD Maps adds detailed terrain and transport artwork when enabled. Standard maps remain installed in both modes.
+- Interface updates now download only the small UI package. Improved terrain fallback during zoom transitions.
+
 ## BazMap v004
 
 - Raid entrances now match dungeon entrances in size.
