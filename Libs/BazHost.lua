@@ -91,7 +91,9 @@ function BazHost:Create(opts)
         end
         wipe(db)
         for key, value in pairs(keep) do db[key] = value end
-        for key, value in pairs(self.defaults) do db[key] = Copy(value) end
+        for key, value in pairs(self.defaults) do
+            if keep[key] == nil then db[key] = Copy(value) end
+        end
         self.fontSettings.fontFace = db.fontFace
         self.Theme.RefreshFontObjects()
         Changed("*")

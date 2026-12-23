@@ -4,7 +4,7 @@
 ## OptionalDeps: BazMapHD
 ## Notes: Terrain map. Press M to open or type /bazmap settings.
 ## Author: Baz4k
-## Version: 005
+## Version: 006
 ## X-Wago-ID: qGY7Dl6g
 ## X-Curse-Project-ID: 1890387
 ## Category: Map
