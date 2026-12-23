@@ -479,6 +479,13 @@ local tramTiles={
 }
 -- The optional 2048 textures share z5 footprints and proportional gutters.
 local hd=app.hd
+-- Each tile has 504 usable pixels. Finish the crossfade before stretching it.
+local function tileLevels(tilePixels,maxLevel)
+    local lod=clamp(math.log(tilePixels/504)/math.log(2)+1,0,maxLevel)
+    local level=floor(lod)
+    local f=clamp((lod-level-.4)/.6,0,1)
+    return level,f*f*(3-2*f)
+end
 local function pickHD(map,i,j)
     if not hd or not atlas then return end
     local continent=map==atlas.east and "east" or map==atlas.west and "west"
@@ -596,11 +603,9 @@ local function paintCity(clipPlatform)
         return
     end
     maskWait=nil
-    local lod=clamp(math.log(size*view:GetEffectiveScale()/504)/math.log(2)+.45,0,cutaway.data.maxLevel)
-    local z=floor(lod)
-    local f=clamp((lod-z-.4)/.6,0,1)
+    local z,blend=tileLevels(size*view:GetEffectiveScale(),cutaway.data.maxLevel)
     paint(2,z,fade,cutaway,5,clipPlatform)
-    paint(3,z+1,fade*f*f*(3-2*f),cutaway,6,clipPlatform)
+    paint(3,z+1,fade*blend,cutaway,6,clipPlatform)
     if fade>=.5 then layers[3]=cutaway end
 end
 -- Hidden textures can defer their first load until Show. Draw a tiny corner
@@ -1004,14 +1009,12 @@ local function draw()
             cx,cy=clamp(cx,halfX,1-halfX),clamp(cy,halfY,aspect-halfY)
         end
     end
-    local lod=clamp(math.log(scale*view:GetEffectiveScale()/(504*baseSide))/math.log(2)+.45,0,map.maxLevel+(hd and combined and 1 or 0))
-    local level=floor(lod)
-    local blend=clamp((lod-level-.4)/.6,0,1)
+    local level,blend=tileLevels(scale*view:GetEffectiveScale()/baseSide,map.maxLevel+(hd and combined and 1 or 0))
     layers[3]=nil
     overview:draw()
     for i,part in ipairs(layers) do
         paint(0,level,1,part,2*i-1)
-        paint(1,level+1,blend*blend*(3-2*blend),part,2*i)
+        paint(1,level+1,blend,part,2*i)
     end
     if not layers[2] and pools[3][1] then
         paint(1,0,0,layers[1],3)
