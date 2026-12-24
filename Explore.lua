@@ -122,6 +122,18 @@ local function slice(edges)
     end
     return quads
 end
+-- Shared by exploration fog and the quest overlay.
+app.sliceArea=slice
+function app.placeAreaBand(tex,view,q,span,left,top)
+    local y,Y=q[7],q[8]
+    tex:ClearAllPoints()
+    tex:SetPoint("TOPLEFT",view,"CENTER",left+q[1]*span,-top-y*span)
+    tex:SetSize((q[2]-q[1])*span,(Y-y)*span)
+    tex:SetVertexOffset(1,0,(y-q[3])*span)
+    tex:SetVertexOffset(2,0,(Y-q[4])*span)
+    tex:SetVertexOffset(3,0,(y-q[5])*span)
+    tex:SetVertexOffset(4,0,(Y-q[6])*span)
+end
 -- Some adjacent discovery outlines overlap. Draw their union so an area
 -- covered by two shapes receives exactly the same tint as its neighbors.
 local function merged(input)
@@ -232,14 +244,7 @@ local function newFog(view,book,actions,remaining)
             if tex.SetTexelSnappingBias then tex:SetTexelSnappingBias(0) end
             pool[i]=tex
         end
-        local y,Y=q[7],q[8]
-        tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT",view,"CENTER",left+q[1]*span,-top-y*span)
-        tex:SetSize((q[2]-q[1])*span,(Y-y)*span)
-        tex:SetVertexOffset(1,0,(y-q[3])*span)
-        tex:SetVertexOffset(2,0,(Y-q[4])*span)
-        tex:SetVertexOffset(3,0,(y-q[5])*span)
-        tex:SetVertexOffset(4,0,(Y-q[6])*span)
+        app.placeAreaBand(tex,view,q,span,left,top)
         if tex.fogTint~=tint or tex.fogAlpha~=alpha then
             tex.fogTint,tex.fogAlpha=tint,alpha
             tex:SetColorTexture(tint[1],tint[2],tint[3],alpha)

@@ -122,7 +122,7 @@ if app.atlas then
     Add("markers","poiSize","Map icon size","select","normal",{
         values={small="Small",normal="Normal",large="Large"},sorting={"small","normal","large"},
         desc="Set the size and spacing of services, transport and instance markers."})
-    Add("markers","questMarkers","Show quest markers","toggle",true,{desc="Zoom in to see quests. Hover for a second for details or click to route. Trails follow BazGPS settings."})
+    Add("markers","questMarkers","Show quest markers","toggle",true,{desc="Zoom in and hover to preview quest areas. Click to track a quest, then click it again to stop."})
     Add("markers","entrances","Dungeon and raid approaches","select","off",{
         values={off="Hidden",all="Both",dungeons="Dungeons",raids="Raids"},sorting={"off","all","dungeons","raids"},
         desc="Show where to approach an instance. Click a shared entrance to choose a wing. Search works with markers hidden."})
@@ -222,6 +222,7 @@ if app.atlas then
     host:AddCommand("ship","preview a departure, use live for server estimates or off to hide",function(query) app.MapCommand("ship "..(query or "")) end)
     host:AddCommand("tram","enable the Deeprun Tram layer and frame both stations",function() app.MapCommand("tram") end)
     host:AddCommand("zoom","toggle current zoom or use on, off or report",function(query) app.MapCommand("zoom "..(query or "")) end)
+    host:AddCommand("tiles","toggle tile borders or use on or off",function(query) app.MapCommand("tiles "..(query or "")) end)
     host:AddCommand("perf","toggle map timing or use report, reset or off",function(query) app.MapCommand("perf "..(query or "")) end)
     host:AddCommand("find","search places and saved pins",function(query) app.MapCommand("find "..(query or "")) end)
     if app.NewPeople then
@@ -302,7 +303,7 @@ host:RegisterUserGuide(name,{
             {title="Follow a destination",blocks={
                 paragraph("Choose **Track** to follow a pin on this map. With BazGPS installed, **Navigate** saves the pin and sends its name and location to BazGPS."),
                 paragraph("Click the direction and distance in the header to visit the pin. Right-click to stop tracking and keep the pin. Under **Controls**, use {setting:trackNew} or {setting:useMeters}."),
-                paragraph("Hover a quest marker for a second to read the details. Click to route with BazGPS. Toggle {setting:questMarkers} under **Layers**."),
+                paragraph("Hover a quest marker for a second to read the details. Blue areas show where to complete objectives when available. Click to route with BazGPS and click again to stop. Toggle {setting:questMarkers} under **Layers**."),
             }},
         }},
         {title="Layers and presets",blocks={

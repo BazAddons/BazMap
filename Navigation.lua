@@ -785,7 +785,8 @@ function app.NewNavigation(view,book,places,actions)
     end
     function nav:hover(x,y)
         local busy=hoverMap(x,y)
-        if gather then gather:hover(not busy and x or nil,y) end
+        if gather and gather:hover(not busy and x or nil,y) then busy=true end
+        if quests then quests:hoverArea(not busy and x or nil,y) end
         transport:refreshTime()
     end
     local function temporary()

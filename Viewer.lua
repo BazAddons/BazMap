@@ -494,6 +494,33 @@ local function pickHD(map,i,j)
         return "Interface\\AddOns\\BazMapHD\\Tiles\\"..continent.."_"..i.."_"..j..".blp"
     end
 end
+-- Session-only tile inspector. Reuse the edges with their terrain texture.
+local function showTileEdges(tile,high,opacity,city)
+    if not tile.edges then
+        tile.edges={}
+        for i=1,4 do
+            local edge=view:CreateTexture(nil,"ARTWORK",nil,3)
+            if city then edge:AddMaskTexture(floorMask) end
+            local corner=i<=2 and "TOPLEFT" or "BOTTOMRIGHT"
+            edge:SetPoint(corner,tile,corner)
+            local opposite=i%2==1 and "TOPRIGHT" or "BOTTOMLEFT"
+            edge:SetPoint(opposite,tile,opposite)
+            tile.edges[i]=edge
+        end
+    end
+    local pixel=1/view:GetEffectiveScale()
+    for i,edge in ipairs(tile.edges) do
+        if i==1 or i==4 then edge:SetHeight(pixel) else edge:SetWidth(pixel) end
+        if high then edge:SetColorTexture(1,.72,.1,.9*opacity)
+        else edge:SetColorTexture(0,.9,1,.9*opacity) end
+        edge:Show()
+    end
+end
+local function hideTileEdges(tile)
+    if tile.edges then
+        for _,edge in ipairs(tile.edges) do edge:Hide() end
+    end
+end
 local function paint(index,level,opacity,part,slot,clipPlatform)
     local pool=pools[slot]
     local map=part.data
@@ -542,12 +569,13 @@ local function paint(index,level,opacity,part,slot,clipPlatform)
                 tile:SetPoint("TOPLEFT",view,"TOPLEFT",i*size-dx,dy-j*size)
                 tile:SetSize(size*across,size*fraction)
                 tile:Show()
+                if pools.inspect then showTileEdges(tile,high or (app.hdArt and atlas and map==atlas.forge and z==3),opacity,slot>4) end
             end
         end
     end
     for i=used+1,#pool do
         local t=pool[i]
-        if t.file then t:Hide(); t:SetTexture(nil); t.file=nil end
+        if t.file then hideTileEdges(t); t:Hide(); t:SetTexture(nil); t.file=nil end
     end
     pool.used=used
 end
@@ -1134,10 +1162,6 @@ local function layoutFooter(full)
     footer:SetPoint("BOTTOMRIGHT",parent,"BOTTOMRIGHT",-inset,inset)
     footer:SetShown(not full or atlas~=nil)
     -- The 28-unit gold grip shares this corner only in windowed mode.
-    if app.defaultMapButton then
-        app.defaultMapButton:ClearAllPoints()
-        app.defaultMapButton:SetPoint("RIGHT",footer,"RIGHT",full and -43 or -68,-3)
-    end
     if app.mapHelp then
         app.mapHelp:ClearAllPoints()
         app.mapHelp:SetPoint("RIGHT",footer,"RIGHT",full and -9 or -34,-3)
@@ -1187,7 +1211,8 @@ local function saveWindow()
         y=dy>0 and clamp((y-h/2)/dy,0,1) or old and old.y or .5}
 end
 local function startMove()
-    if fullscreen or sizing or moving or setting("lockWindow",false) then return end
+    if fullscreen or sizing or moving then return end
+    if setting("lockWindow",false) and not app.BazSettings.CanMoveWindow(true, chrome) then return end
     moving=true
     frame:StartMoving()
 end
@@ -1203,10 +1228,10 @@ local function dragRegion(region)
     region:SetScript("OnDragStop",finishMove)
 end
 -- Only the title strip accepts the window gesture. Leave the portrait
--- and the two stock buttons outside the hit region.
+-- and the title buttons outside the hit region.
 local titleHit=CreateFrame("Button",nil,chrome)
 titleHit:SetPoint("TOPLEFT",chrome,"TOPLEFT",62,0)
-titleHit:SetPoint("TOPRIGHT",chrome,"TOPRIGHT",-64,0)
+titleHit:SetPoint("TOPRIGHT",chrome,"TOPRIGHT",atlas and -92 or -64,0)
 titleHit:SetHeight(22)
 dragRegion(titleHit)
 dragRegion(chrome)
@@ -1387,7 +1412,13 @@ local function layout(full)
     fullClose:SetShown(full or not chrome.CloseButton)
     windowControl:ClearAllPoints()
     local close=full and fullClose or chrome.CloseButton or fullClose
-    windowControl:SetPoint("RIGHT",close,"LEFT",0,0)
+    local eye=app.defaultMapButton
+    if eye then
+        eye:ClearAllPoints()
+        eye:SetPoint("RIGHT",close,"LEFT",0,0)
+        eye:SetSize(close:GetWidth(),close:GetHeight())
+    end
+    windowControl:SetPoint("RIGHT",eye or close,"LEFT",0,0)
     windowControl:SetSize(close:GetWidth(),close:GetHeight())
     -- The stock look methods name the action, not the current window state.
     if full then windowControl:SetMinimizedLook() else windowControl:SetMaximizedLook() end
@@ -1711,6 +1742,7 @@ if atlas then
     nav=app.NewNavigation(view,book,places,{
         sketch=sketch,ferry=ferry,
         header=header,footer=footer,status=status,locate=locate,player=player,cursor=cursor,
+        zooming=function() return scale~=goal end,
         setting=setting,image=imagePoint,surface=surface,localPoint=localPoint,draw=draw,jump=jump,pause=pauseFollow,
         unitPoint=sampleUnit,refreshPlayer=refreshPlayer,rideTitle=setRideTitle,
         zone=function()
@@ -2162,13 +2194,31 @@ frame:SetScript("OnShow",function()
     end
 end)
 if atlas then
-    local stock=S.mapTool(footer,"Default Map","Interface\\Icons\\INV_Misc_Map_01")
+    local stock=CreateFrame("Button",nil,frame)
+    stock:SetFrameLevel(windowControl:GetFrameLevel())
+    -- Use the copper sheet directly. The character-select atlas names
+    -- aren't reliably available in the in-game UI.
+    local function Tile(texture,x,y,width)
+        -- Trim the eye's extra shadow so its copper rim matches the X.
+        x,y=x+4,y+8
+        texture:SetAllPoints(stock)
+        texture:SetTexCoord(x/width,(x+117)/width,y/512,(y+119)/512)
+    end
+    local copper=8064267
+    stock:SetNormalTexture(copper)
+    stock:SetPushedTexture(copper)
+    stock:SetDisabledTexture(copper)
+    Tile(stock:GetNormalTexture(),261,131,512)
+    Tile(stock:GetPushedTexture(),261,261,512)
+    Tile(stock:GetDisabledTexture(),131,261,512)
+    stock:SetHighlightTexture(5933889,"ADD")
+    Tile(stock:GetHighlightTexture(),391,131,1024)
     app.defaultMapButton=stock
     local function leave()
         if GameTooltip:IsOwned(stock) then GameTooltip:Hide() end
     end
     stock:SetScript("OnEnter",function(self)
-        GameTooltip:SetOwner(self,"ANCHOR_TOP")
+        GameTooltip:SetOwner(self,"ANCHOR_LEFT")
         GameTooltip:SetText("Default Map")
         GameTooltip:AddLine("Open the game's world map.",1,1,1)
         GameTooltip:Show()
@@ -2326,6 +2376,24 @@ function app.MapCommand(msg)
             end
             return
         end
+        if command=="tiles" or command:find("^tiles%s") then
+            local mode=command:sub(6):match("^%s*(.-)%s*$")
+            if mode=="" then pools.inspect=not pools.inspect
+            elseif mode=="on" or mode=="off" then pools.inspect=mode=="on"
+            else print("BazMap • /bazmap tiles [on | off]");return end
+            if pools.inspect then
+                print("BazMap • Tile borders on. Cyan = SD, gold = HD.")
+                frame:Show()
+                draw()
+            else
+                for _,pool in ipairs(pools) do
+                    for _,tile in ipairs(pool) do hideTileEdges(tile) end
+                end
+                print("BazMap • Tile borders off.")
+            end
+            return
+        end
+        if command=="questprobe" and nav.quests then return nav.quests:probeArea() end
         if command=="zoom" or command:find("^zoom%s") then
             return zoomCommand(command:sub(5):match("^%s*(.-)%s*$"))
         end
