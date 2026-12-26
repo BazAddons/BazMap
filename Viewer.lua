@@ -740,8 +740,68 @@ end
 -- terrain levels but below the Maelstrom and all navigation overlays.
 local ocean={}
 local oceanEnabled
+-- Extend just the deep water. The west sheet contains an opaque offshore
+-- strip at x=124..604, y=124..1924. Use its long axis along each edge.
+-- Crossfade before the baked falloff so there is no dark line at the join.
+local offshore={}
+local function fringe(slot,vertical,start,finish,across,span,from,to,fade)
+    local sheet=offshore[slot]
+    local lo,hi=max(0,min(start,finish)),min(vertical and H or W,max(start,finish))
+    if hi<=lo then
+        if sheet then sheet:Hide() end
+        return
+    end
+    if not sheet then
+        sheet=view:CreateTexture(nil,"ARTWORK",nil,1)
+        if sheet.SetSnapToPixelGrid then sheet:SetSnapToPixelGrid(false) end
+        if sheet.SetTexelSnappingBias then sheet:SetTexelSnappingBias(0) end
+        sheet.bound=false
+        offshore[slot]=sheet
+    end
+    if not sheet.bound then
+        sheet:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Ocean0.blp")
+        sheet.bound=true
+    end
+    local a,b=(lo-start)/(finish-start),(hi-start)/(finish-start)
+    local u,v=(from+(to-from)*a)/2048,(from+(to-from)*b)/2048
+    local s,t=(124-1800*across/span)/2048,(124+1800*((vertical and W or H)-across)/span)/2048
+    sheet:ClearAllPoints()
+    if vertical then
+        sheet:SetTexCoord(u,s,v,s,u,t,v,t)
+        sheet:SetPoint("TOPLEFT",view,"TOPLEFT",0,-lo)
+        sheet:SetSize(W,hi-lo)
+    else
+        sheet:SetTexCoord(u,v,s,t)
+        sheet:SetPoint("TOPLEFT",view,"TOPLEFT",lo,0)
+        sheet:SetSize(hi-lo,H)
+    end
+    if fade and (a~=sheet.a or b~=sheet.b) then
+        -- A vertical gradient runs from bottom to top in the UI.
+        local first,last=vertical and b or a,vertical and a or b
+        sheet:SetGradient(vertical and "VERTICAL" or "HORIZONTAL",
+            CreateColor(1,1,1,first),CreateColor(1,1,1,last))
+        sheet.a,sheet.b=a,b
+    end
+    sheet:Show()
+end
+local function extendOcean(slot,vertical,start,join,finish,across,span)
+    -- Keep the samples fixed to the chart during ordinary pans. Even a
+    -- very wide or tall window must fit inside the clean offshore crop.
+    local limit=vertical and H or W
+    local edge=max(limit,across+span)
+    across=min(0,across)
+    span=edge-across
+    if start<join then finish=max(limit,finish) else finish=min(0,finish) end
+    fringe(slot,vertical,start,join,across,span,124,204,true)
+    fringe(slot+1,vertical,join,finish,across,span,204,604,false)
+end
 local function releaseOcean()
     for _,sheet in pairs(ocean) do
+        sheet:Hide()
+        sheet:SetTexture(nil)
+        sheet.bound=false
+    end
+    for _,sheet in pairs(offshore) do
         sheet:Hide()
         sheet:SetTexture(nil)
         sheet.bound=false
@@ -790,6 +850,12 @@ local function placeOcean()
             sheet:Show()
         elseif sheet then sheet:Hide() end
     end
+    local k=scale/68
+    local x0,y0=W/2-cx*scale,H/2-cy*scale
+    extendOcean(1,false,x0-9*k,x0-14*k,x0-39*k,y0-9*k,61*k)
+    extendOcean(3,false,x0+77*k,x0+82*k,x0+107*k,y0-9*k,61*k)
+    extendOcean(5,true,y0+.5*k,y0-2*k,y0-24*k,x0-17*k,102*k)
+    extendOcean(7,true,y0+42.5*k,y0+45*k,y0+67*k,x0-17*k,102*k)
 end
 -- Bounds of visible land and offshore islands in the combined chart.
 local west={"Kalimdor","kalimdor",14.75/68,21.5/68,24/68,41/68}
