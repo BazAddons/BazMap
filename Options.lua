@@ -65,6 +65,10 @@ Add("terrain","movingOpacity","Opacity while moving","slider",1,{
 Add("terrain","animateStorm","Animate the Maelstrom","toggle",true,{
     desc="Turn this off to freeze the whirlpool and load only its current animation sheet."})
 if app.atlas then
+    if app.NewCutaways then
+        Add("terrain","caveCutaways","Show underground cutaways","toggle",true,{
+            desc="Reveal caves, mines and tunnels as you zoom in on the terrain."})
+    end
     Add("terrain","oceanDetail","Show ocean detail","toggle",true,{
         desc="Shade the coasts and deep ocean on Azeroth. Turn this off for the original flat blue water."})
     Section("labels","Names and coordinates",2)
@@ -78,10 +82,10 @@ if app.atlas then
     if app.exploreZones then
         Section("fog","Exploration fog",3)
         Add("fog","discoveryTint","Exploration fog color","select","night",{
-            values={night="Midnight",sepia="Sepia",blue="Blue",violet="Violet"},
+            values={night="Midnight Blue",sepia="Sepia",blue="Blue",violet="Violet"},
             sorting={"night","sepia","blue","violet"},
-            desc="Turn fog on for your character in Maps → Explore. It shades remaining outdoor areas at local zoom."})
-        Add("fog","discoveryOpacity","Exploration fog strength","slider",.45,{
+            desc="Toggle fog on the map toolbar or in Maps → Explore. It shades unexplored areas at every zoom level."})
+        Add("fog","discoveryOpacity","Exploration fog strength","slider",.95,{
             min=.1,max=1,step=.05,format="percent",
             desc="Lower this to see roads through the fog. At 100% it covers terrain inside estimated discovery boundaries."})
     end
@@ -123,6 +127,10 @@ if app.atlas then
         values={small="Small",normal="Normal",large="Large"},sorting={"small","normal","large"},
         desc="Set the size and spacing of services, transport and instance markers."})
     Add("markers","questMarkers","Show quest markers","toggle",true,{desc="Zoom in and hover to preview quest areas. Click to track a quest, then click it again to stop."})
+    Add("markers","questAreaScope","Blue quest areas","select","all",{
+        values={all="All Zones",current="Current Zone Only"},sorting={"all","current"},
+        disabled=function() return not host:Get("questMarkers") end,
+        desc="Current Zone Only follows your character as you travel. Panning the map keeps the same zone. Quest pins and routes stay visible."})
     Add("markers","entrances","Dungeon and raid approaches","select","off",{
         values={off="Hidden",all="Both",dungeons="Dungeons",raids="Raids"},sorting={"off","all","dungeons","raids"},
         desc="Show where to approach an instance. Click a shared entrance to choose a wing. Search works with markers hidden."})
@@ -223,6 +231,9 @@ if app.atlas then
     host:AddCommand("tram","enable the Deeprun Tram layer and frame both stations",function() app.MapCommand("tram") end)
     host:AddCommand("zoom","toggle current zoom or use on, off or report",function(query) app.MapCommand("zoom "..(query or "")) end)
     host:AddCommand("tiles","toggle tile borders or use on or off",function(query) app.MapCommand("tiles "..(query or "")) end)
+    if app.ReportQuestAreas then
+        host:AddCommand("areas","report quest areas and trace counts, optionally for one quest ID",app.ReportQuestAreas)
+    end
     host:AddCommand("perf","toggle map timing or use report, reset or off",function(query) app.MapCommand("perf "..(query or "")) end)
     host:AddCommand("find","search places and saved pins",function(query) app.MapCommand("find "..(query or "")) end)
     if app.NewPeople then
@@ -303,7 +314,7 @@ host:RegisterUserGuide(name,{
             {title="Follow a destination",blocks={
                 paragraph("Choose **Track** to follow a pin on this map. With BazGPS installed, **Navigate** saves the pin and sends its name and location to BazGPS."),
                 paragraph("Click the direction and distance in the header to visit the pin. Right-click to stop tracking and keep the pin. Under **Controls**, use {setting:trackNew} or {setting:useMeters}."),
-                paragraph("Hover a quest marker for a second to read the details. Blue areas show where to complete objectives when available. Click to route with BazGPS and click again to stop. Toggle {setting:questMarkers} under **Layers**."),
+                paragraph("Hover a quest marker for a second to read the details. Blue areas show where to complete objectives when available. Click to route with BazGPS and click again to stop. Under **Layers**, use {setting:questMarkers} to toggle pins and {setting:questAreaScope} to limit blue areas to your current zone."),
             }},
         }},
         {title="Layers and presets",blocks={
@@ -374,7 +385,7 @@ host:RegisterUserGuide(name,{
         }},
         {title="Explore and draw",blocks={
             paragraph("Open **Maps → Explore** or search **explore here** or **explore Elwynn**. Select an area to see its approximate boundary and review a pin. Unknown means the game has no progress to report."),
-            paragraph("Turn on **Fog** at local zoom to shade undiscovered outdoor areas. Adjust the color and strength under **Display**."),
+            paragraph("Turn on **Fog of war** on the toolbar to shade undiscovered outdoor areas. Adjust the color and strength under **Display**."),
         },children={
             {title="Sketch a route",blocks={
                 steps({
@@ -499,6 +510,10 @@ end)
 host:OnSettingChanged(function(key)
     if key=="*" or key=="useMapKey" or key=="nativeMatchMap" then app.UpdateBinding() end
     if key=="*" then app.ResetWindow() end
-    app.ApplySettings(key=="*")
+    if key=="questAreaScope" and app.RefreshQuestAreas then
+        app.RefreshQuestAreas()
+    else
+        app.ApplySettings(key=="*")
+    end
     if host.RefreshVisibleOptions then host:RefreshVisibleOptions() end
 end)

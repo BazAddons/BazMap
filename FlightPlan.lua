@@ -105,7 +105,7 @@ function flights:remaining()
         local total=enabled() and active.expected or active.base
         if elapsed~=active.elapsed or total~=active.total then
             active.elapsed,active.total=elapsed,total
-            active.time=elapsed<total and "~"..clock(total-elapsed).." left" or clock(elapsed).." elapsed"
+            active.time=elapsed<total and clock(total-elapsed).." left" or clock(elapsed).." elapsed"
         end
         return active.name,active.time
     end

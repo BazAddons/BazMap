@@ -342,7 +342,7 @@ end
 -- and fade it before close zoom. Reuse one texture below routes and labels.
 function app.NewZoneGlow(view,actions)
     local glow={}
-    local tex,zone,layers,cx,cy,scale,W,H
+    local tex,zone,layers,cx,cy,scale,W,H,lastX,lastY
     local function number(v)
         return not (issecretvalue and issecretvalue(v)) and type(v)=="number" and v==v
     end
@@ -396,7 +396,10 @@ function app.NewZoneGlow(view,actions)
     function glow:focus(r,parent,x,y)
         if not r or r.city or not parent or not layers or not C_Map or not C_Map.GetMapHighlightInfoAtPosition
             or actions.setting("zoneHighlight",true)==false then return self:clear() end
-        if zone==r then return end
+        -- A clipped camera can leave the cursor outside the highlight
+        -- on the first sample. Retry a miss only after the pointer moves.
+        if zone==r and ((tex and tex:IsShown()) or (x==lastX and y==lastY)) then return end
+        lastX,lastY=x,y
         self:clear()
         for _,part in ipairs(layers) do
             if part.data==r.data then

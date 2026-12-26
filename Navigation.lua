@@ -496,20 +496,39 @@ function app.NewNavigation(view,book,places,actions)
     -- without using the constrained width of a recycled result row.
     local meter=S.text(results,12,S.mist)
     meter:Hide()
+    local layersMenu,previous,help
     local zoneList,narrowHeading,fogButton
     if explorer then
-        zoneList=S.button(results,"Zones",64,21,function() nav:search("explore") end)
-        zoneList:SetPoint("TOPRIGHT",-10,-6)
+        -- Keep both exploration controls within the 28-unit title strip.
+        zoneList=CreateFrame("Button",nil,results)
+        zoneList:SetSize(52,20)
+        zoneList:SetPoint("TOPRIGHT",results,"TOPRIGHT",-10,-3)
+        local back=S.text(zoneList,12,S.gold,"CENTER")
+        back:SetAllPoints(zoneList)
+        zoneList:SetFontString(back)
+        zoneList:SetText("Zones")
+        zoneList:SetScript("OnEnter",function() back:SetTextColor(unpack(S.paper)) end)
+        zoneList:SetScript("OnLeave",function() back:SetTextColor(unpack(S.gold)) end)
+        zoneList:SetScript("OnClick",function() nav:search("explore") end)
         zoneList:Hide()
-        fogButton=S.button(results,"Fog: Off",78,21,function(self)
+        fogButton=CreateFrame("CheckButton",nil,results,"UICheckButtonTemplate")
+        fogButton:SetSize(22,22)
+        local label=S.text(fogButton,12,S.gold,"RIGHT")
+        label:SetPoint("RIGHT",fogButton,"LEFT",-2,0)
+        label:SetWidth(30)
+        fogButton:SetFontString(label)
+        fogButton:SetText("Fog")
+        fogButton:SetHitRectInsets(-32,0,0,0)
+        fogButton:SetScript("OnClick",function(self)
             explorer:toggle()
-            self:SetText(explorer:shading() and "Fog: On" or "Fog: Off")
+            if layersMenu.updateFog then layersMenu:updateFog() end
+            self:SetChecked(explorer:shading())
         end)
         fogButton:Hide()
         fogButton:SetScript("OnEnter",function(self)
             GameTooltip:SetOwner(self,"ANCHOR_TOP")
             GameTooltip:SetText("Unexplored areas")
-            GameTooltip:AddLine("Shade this character's remaining outdoor discoveries. Zoom in to see them.",1,1,1,true)
+            GameTooltip:AddLine("Shade this character's remaining outdoor discoveries.",1,1,1,true)
             GameTooltip:AddLine("Edges are approximate. Adjust color and strength in Display settings.",1,.82,0,true)
             GameTooltip:Show()
         end)
@@ -524,7 +543,7 @@ function app.NewNavigation(view,book,places,actions)
     local function hideReport()
         if report then report:Hide() end
     end
-    local layersMenu,previous,help
+
     local function choosingLayers() return layersMenu and layersMenu.popup:IsShown() end
     local journey=panel(bar,334,60,4)
     journey:SetPoint("TOPLEFT",bar,"BOTTOMLEFT",0,-10)
@@ -834,7 +853,9 @@ function app.NewNavigation(view,book,places,actions)
         layersMenu:refresh()
         layersMenu.popup:Show()
         actions.draw()
-    end,function() nav:closeLayers() end,function(q) nav:search(q) end)
+    end,function() nav:closeLayers() end,function(q) nav:search(q) end,explorer,function()
+        if fogButton then fogButton:SetChecked(explorer:shading()) end
+    end)
     function nav:quiet() return layersMenu.quiet end
     function nav:showTram() layersMenu:showTram() end
     function nav:trams() return actions.setting("trams",false) end
@@ -845,6 +866,7 @@ function app.NewNavigation(view,book,places,actions)
         end
     end
     function nav:updateLayers(reset)
+        if layersMenu.updateInteriors then layersMenu:updateInteriors() end
         if reset then layersMenu:reset() end
         if choosingLayers() then layersMenu:refresh()
         elseif layersMenu.invalidate then layersMenu:invalidate() end
@@ -1110,8 +1132,8 @@ function app.NewNavigation(view,book,places,actions)
         if fogButton then
             if exploring then
                 fogButton:ClearAllPoints()
-                fogButton:SetPoint("TOPRIGHT",results,"TOPRIGHT",detail and -80 or -10,-6)
-                fogButton:SetText(explorer:shading() and "Fog: On" or "Fog: Off")
+                fogButton:SetPoint("TOPRIGHT",results,"TOPRIGHT",detail and -68 or -12,-2)
+                fogButton:SetChecked(explorer:shading())
             end
             fogButton:SetShown(exploring)
         end
@@ -1123,7 +1145,7 @@ function app.NewNavigation(view,book,places,actions)
         if filtering then results:SelectTab(onlyFavorites and "favorites" or "all") end
         sortPins:SetShown(filtering and #pins()>0)
         if filtering then sortPins:SetText(nearOrigin and "Reset Sort" or "Near Me") end
-        local inset=filtering and not emptyPins and 94 or exploring and (detail and 156 or 86) or 0
+        local inset=filtering and not emptyPins and 94 or exploring and (detail and 120 or 64) or 0
         -- Fit five pins even in the minimum 196-unit map viewport.
         local height=filtering and math.min(26,math.max(22,math.floor(((nav.height or 300)-86)/5))) or 28
         local showCount=not (detail and resultWidth<430)
@@ -1291,6 +1313,83 @@ function app.NewNavigation(view,book,places,actions)
             actions.go(p.data,p.u,p.v,p.region and p.region.id,extent)
             if draft then nav:drop(p.region,p.x,p.y,p.name,true) end
         end
+    end
+    -- Use the client's breadcrumb parents, limited to destinations the
+    -- terrain viewer can actually project. Search and Maps share attempt().
+    function nav:mapMenu(root)
+        book:load()
+        local nodes,top={},{}
+        local function add(id,label,item,parent)
+            local node={name=label,item=item,children={},parent=parent}
+            nodes[id]=node
+            return node
+        end
+        local function shortcut(id,key,parent)
+            for _,p in ipairs(places) do
+                if p[2]==key then return add(id,p[1],{jump=key},parent) end
+            end
+        end
+        local world=shortcut("world","world")
+        shortcut(1414,"kalimdor")
+        shortcut(1415,"ek")
+        shortcut("maelstrom","maelstrom")
+        shortcut("drowned","drowned",1415)
+        shortcut(2521,"zephras")
+        local parents={}
+        -- Prefer the same direct children used by the stock navigation bar.
+        -- A client may expose a zone only through its own parentMapID.
+        local function children(id)
+            if not C_Map.GetMapChildrenInfo then return end
+            for _,child in ipairs(C_Map.GetMapChildrenInfo(id) or {}) do
+                if child.mapID and child.mapID~=id then parents[child.mapID]=id end
+            end
+        end
+        children(1414)
+        children(1415)
+        for _,p in ipairs(book.places) do
+            if p.kind=="City" or p.kind=="Zone" then
+                local id=p.region.id
+                if p.kind=="Zone" then children(id) end
+                if not parents[id] then
+                    local info=C_Map.GetMapInfo(id)
+                    if info and info.parentMapID~=id then parents[id]=info.parentMapID end
+                end
+                if id~=2521 and (not C_Map.IsMapValidForNavBarDropdown or C_Map.IsMapValidForNavBarDropdown(id)) then
+                    add(id,p.name,{place=p},p.data==app.atlas.west and 1414 or 1415)
+                end
+            end
+        end
+        -- Retain the hand-framed destinations if the client is still
+        -- loading its coordinate transforms on first open.
+        if not book.byID[1429] then shortcut(1429,"elwynn",1415) end
+        if not book.byID[1453] then shortcut(1453,"stormwind",1415) end
+        for id,node in pairs(nodes) do
+            local parent=nodes[parents[id]] or nodes[node.parent]
+            if node~=world then
+                local list=parent and parent.children or top
+                list[#list+1]=node
+            end
+        end
+        local function selectMap(node)
+            return function() attempt(node.item) end
+        end
+        local function populate(menu,list)
+            table.sort(list,function(a,b) return a.name<b.name end)
+            if #list>14 and menu.SetScrollMode then menu:SetScrollMode(math.min(420,UIParent:GetHeight()*.7)) end
+            for _,node in ipairs(list) do
+                if #node.children>0 then
+                    local sub=menu:CreateButton(node.name)
+                    sub:CreateButton("View "..node.name,selectMap(node))
+                    sub:CreateDivider()
+                    populate(sub,node.children)
+                else
+                    menu:CreateButton(node.name,selectMap(node))
+                end
+            end
+        end
+        root:CreateButton(world.name,selectMap(world))
+        root:CreateDivider()
+        populate(root,top)
     end
     local function move(delta)
         focus=math.max(1,math.min(#matches,focus+delta))
@@ -1629,7 +1728,7 @@ function app.NewNavigation(view,book,places,actions)
         if results:IsShown() and mode=="pins" and onlyFavorites==favorites then dismiss()
         else nav:showPins(favorites) end
     end)
-    pinButton:SetPoint("RIGHT",app.NewLayers and -32 or -2,0)
+    pinButton:SetPoint("RIGHT",app.NewLayers and -32-(layersMenu.toolWidth or 0) or -2,0)
     pinButton:RegisterForClicks("LeftButtonUp","RightButtonUp")
     pinButton:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_BOTTOM")
@@ -1729,11 +1828,12 @@ function app.NewNavigation(view,book,places,actions)
     end
     -- In a framed window the journal title is free. In fullscreen leave a
     -- stable slot next to the close controls and preserve any pin bearing.
+    local flightGap=10
     local ride=S.text(header,12,S.gold,"RIGHT")
-    ride:SetPoint("RIGHT",header,"RIGHT",-76,3)
+    ride:SetPoint("RIGHT",header,"RIGHT",-76-flightGap,3)
     ride:Hide()
     local rideName=S.text(header,12,S.paper,"RIGHT")
-    rideName:SetPoint("RIGHT",header,"RIGHT",-76,10)
+    rideName:SetPoint("RIGHT",header,"RIGHT",-76-flightGap,10)
     rideName:Hide()
     local flightWidth,flightLabel,flightTime=0
     -- At minimum window size there are 82 units after search and buttons.
@@ -1750,7 +1850,7 @@ function app.NewNavigation(view,book,places,actions)
         if resized then
             nav.barWidth=width
             bar:SetWidth(width)
-            query:SetWidth(width-(app.NewLayers and 68 or 38))
+            query:SetWidth(width-(app.NewLayers and 68 or 38)-(layersMenu.toolWidth or 0))
             if type(query.Instructions)=="table" then
                 query.Instructions:SetText(width<370 and "Search" or "Search places and pins")
             end
@@ -1768,7 +1868,7 @@ function app.NewNavigation(view,book,places,actions)
         flightWidth,flightLabel,flightTime=space,name,time
         local text,stack=nil,false
         if name and (not full or space>0) then
-            local budget=full and space-12 or W-150
+            local budget=full and space-12-flightGap or W-150
             local prefix=full and "" or "BazMap  •  "
             text=prefix.."Flight to "..name.."   "..time
             meter:SetText(text)
@@ -1787,7 +1887,7 @@ function app.NewNavigation(view,book,places,actions)
         end
         if stack~=rideName:IsShown() then
             ride:ClearAllPoints()
-            ride:SetPoint("RIGHT",header,"RIGHT",-76,stack and -4 or 3)
+            ride:SetPoint("RIGHT",header,"RIGHT",-76-flightGap,stack and -4 or 3)
             rideName:SetShown(stack)
         end
         ride:SetShown(space>0)

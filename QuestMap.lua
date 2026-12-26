@@ -29,9 +29,9 @@ local function canRoute()
     return BazGPS and BazGPS.TrackQuest and (not BazGPS.IsReady or query(BazGPS.IsReady,BazGPS))
 end
 
--- Fetch each zone's POIs once per refresh. Some objectives only have a
--- zone POI, others only a waypoint (including travel to a different zone).
-local function collect(zone)
+-- Quest destinations and travel waypoints are separate in Forever. Keep
+-- the waypoint pin, but sample DrawBlob on the objective's own map.
+local function collect(zone,audit)
     local log=C_QuestLog
     local rows,seen,maps={},{},{}
     if not log then return rows,"" end
@@ -40,41 +40,62 @@ local function collect(zone)
         maps[map]={}
         for _,p in ipairs(query(log.GetQuestsOnMap,map) or {}) do
             local id,x,y=read(p.questID),read(p.x),read(p.y)
-            if positive(id) and valid(map,x,y) then maps[map][id]={x=x,y=y} end
+            if positive(id) and valid(map,x,y) then maps[map][id]={mapID=map,x=x,y=y} end
         end
     end
     pois(zone)
-    local function add(id,title)
+    local function add(id,title,hidden)
         if not positive(id) or seen[id] then return end
         seen[id]=true
+        local function skipped(why)
+            if audit then
+                audit[#audit+1]={id=id,title=title or query(log.GetTitleForQuestID,id),
+                    mapID=query(GetQuestUiMapID,id,true),blobs=query(GetQuestPOIBlobCount,id),skip=why}
+            end
+        end
+        if hidden then return skipped("hidden log entry") end
+        local destination=query(GetQuestUiMapID,id,true)
         local map,x,y=query(log.GetNextWaypoint,id)
-        if not valid(map,x,y) then
+        local localPOI=maps[zone] and maps[zone][id]
+        local pin
+        if valid(map,x,y) then
+            pin={mapID=map,x=x,y=y}
+        else
             map=query(GetQuestUiMapID,id)
             pois(map)
-            local pt=maps[map] and maps[map][id]
-            if not pt then map=zone;pt=maps[map] and maps[map][id] end
-            if not pt then return end
-            x,y=pt.x,pt.y
+            pin=maps[map] and maps[map][id] or localPOI
         end
-        rows[#rows+1]={id=id,mapID=map,x=x,y=y,title=title or query(log.GetTitleForQuestID,id),
+        if not positive(destination) then destination=localPOI and zone or pin and pin.mapID or map end
+        if not positive(destination) then return skipped("no objective map or waypoint") end
+        pois(destination)
+        local point=maps[destination][id]
+        local source=point and "POI" or "map"
+        if not point and pin and pin.mapID==destination then point,source=pin,"waypoint" end
+        -- DrawBlob only requires a map and quest ID. A missing pin can
+        -- still yield real geometry, but it must never create a fake pin.
+        rows[#rows+1]={id=id,mapID=destination,x=point and point.x,y=point and point.y,
+            pin=pin or point,source=source,title=title or query(log.GetTitleForQuestID,id),
             complete=query(log.IsComplete,id)==true}
     end
-    local count=query(log.GetNumQuestLogEntries)
+    local count,total=query(log.GetNumQuestLogEntries)
+    if audit then audit.shown,audit.total=count,total end
     if count and log.GetInfo then
         for i=1,count do
             local info=query(log.GetInfo,i)
-            if info and not read(info.isHeader) and not read(info.isHidden) then
-                add(read(info.questID),read(info.title))
+            if info and not read(info.isHeader) then
+                add(read(info.questID),read(info.title),read(info.isHidden))
             end
         end
     else
         local gps=module()
         for _,id in ipairs(query(gps and gps.GetCompassQuestIDs) or {}) do add(read(id)) end
     end
-    -- A collapsed header can hide a quest from the indexed log.
-    for id in pairs(maps[zone] or {}) do
-        if not seen[id] and query(log.IsOnQuest,id) then add(id) end
+    -- Recover active quests below collapsed headers without expanding them.
+    local function recover(id)
+        if positive(id) and not seen[id] and query(log.IsOnQuest,id) then add(id) end
     end
+    for id in pairs(maps[zone] or {}) do recover(id) end
+    for i=1,query(log.GetNumQuestWatches) or 0 do recover(query(log.GetQuestIDForQuestWatchIndex,i)) end
     table.sort(rows,function(a,b) return a.id<b.id end)
     local keys={}
     for i,q in ipairs(rows) do
@@ -82,12 +103,14 @@ local function collect(zone)
         -- invalidate its geometry. Progress counts change on every kill.
         local stage={}
         for j,objective in ipairs(query(log.GetQuestObjectives,q.id) or {}) do
-            stage[j]=read(objective.finished) and "1" or "0"
+            stage[j]=table.concat({read(objective.finished) and 1 or 0,
+                read(objective.objectiveType) or read(objective.type) or "",read(objective.numRequired) or ""},":")
         end
         q.blobs=query(GetQuestPOIBlobCount,q.id)
-        q.areaKey=table.concat({q.id,q.mapID,q.x,q.y,q.complete and 1 or 0,
+        q.areaKey=table.concat({q.id,q.mapID,q.x or "-",q.y or "-",q.complete and 1 or 0,
             q.blobs or "?",table.concat(stage)},"/")
-        keys[i]=q.areaKey.."/"..(q.title or "")
+        local p=q.pin
+        keys[i]=q.areaKey.."/"..(q.title or "").."/"..(p and table.concat({p.mapID,p.x,p.y},"/") or "-")
     end
     return rows,table.concat(keys,"|")
 end
@@ -298,25 +321,35 @@ local function newTrail(view,actions,place)
     return r
 end
 
+-- Zero is a hint, not a guarantee. Only positive coordinate hits can
+-- override it. A nil, restricted or unavailable count follows the normal path.
+local startingGrid=768
+local zeroCheck="no hits (quick zero check)"
+local function retryTrace(q,reason)
+    return reason~=zeroCheck and (q.blobs~=0 or reason~="no hits")
+end
+
 -- Seed boundary walks on a coarse zone grid, then follow only cells crossed
 -- by the outline. Keep coordinates in map space until the contour closes.
-local function newTrace(f,q,book,actions,N,dense)
-    local stride=N/(dense and 96 or 48)
+local function newTrace(f,q,book,actions,N,dense,meter)
+    local cells=dense and 96 or 48
+    local stride=N/cells
     local queue,seen,values,edges={},{},{},{}
     local cursor,head,hits,failed=0,1,0,false
     local nearest,hitX,hitY=math.huge
+    local quick=q.blobs==0 and N==startingGrid and not dense
     local function inside(x,y)
         if x<0 or y<0 or x>N or y>N then return false end
         local k=y*(N+1)+x
         if values[k]==nil then
+            meter.calls=meter.calls+1
             local ok,id=pcall(f.UpdateMouseOverTooltip,f,x/N,y/N)
-            if not ok or (issecretvalue and issecretvalue(id)) or (id and id~=0 and id~=q.id) then
-                failed=true
-                return false
-            end
+            if not ok then failed="hit query error";return false end
+            if issecretvalue and issecretvalue(id) then failed="restricted hit";return false end
+            if id and id~=0 and id~=q.id then failed="different quest returned";return false end
             values[k]=id==q.id
             if values[k] then
-                local d=(x/N-q.x)^2+(y/N-q.y)^2
+                local d=q.x and ((x/N-q.x)^2+(y/N-q.y)^2) or 0
                 if d<nearest then nearest,hitX,hitY=d,x/N,y/N end
             end
         end
@@ -339,6 +372,34 @@ local function newTrace(f,q,book,actions,N,dense)
         end
         push(x+dx*lo,y+dy*lo)
     end
+    -- A cheap exception check for a zero count. Sample the objective
+    -- neighborhood and a sparse zone grid. An empty automatic pass
+    -- costs at most 106 queries on the 768-unit starting grid.
+    -- On a hit, seed that exact patch and run the full contour algorithm.
+    local function checkZero()
+        local function check(x,y)
+            if not inside(x,y) then return end
+            seed(x,y,1,0,true)
+            seed(x,y,0,1,true)
+            return true
+        end
+        -- A manually verified hit still has to match this native frame.
+        if meter.seedX and check(math.floor(meter.seedX*N+.5),math.floor(meter.seedY*N+.5)) then return end
+        if q.x then
+            local x,y=math.floor(q.x*N+.5),math.floor(q.y*N+.5)
+            if check(x,y) then return end
+            for i=-2,2 do
+                for j=-2,2 do
+                    if failed or check(x+i*N/96,y+j*N/96) then return end
+                end
+            end
+        end
+        for i=0,8 do
+            for j=0,8 do
+                if failed or check(i*N/8,j*N/8) then return end
+            end
+        end
+    end
     local zone=book.byID[q.mapID].data
     local vertices={}
     local function point(x,y)
@@ -346,7 +407,11 @@ local function newTrace(f,q,book,actions,N,dense)
         local key=(2*y+1)*(2*N+3)+2*x+1
         if not vertices[key] then
             local u,v=book:point(q.mapID,x/N,y/N)
-            vertices[key]={u,actions.surface(zone,u,v)}
+            local node={u,actions.surface(zone,u,v)}
+            vertices[key]=node
+            -- The leftmost horizontal crossing of an outer loop enters
+            -- the fill. A hole exits it. Reuse the cell's cached corner.
+            if x%1~=0 then node.column,node.entry=x,not inside(x-.5,y) end
         end
         return vertices[key]
     end
@@ -380,6 +445,20 @@ local function newTrace(f,q,book,actions,N,dense)
             if #node~=4 then return false end
             node.x,node.y=node[1],node[2]
         end
+        local parts=0
+        for _,first in pairs(vertices) do
+            if not first.visited then
+                local last,node,left=nil,first
+                repeat
+                    if node.visited then return false end
+                    node.visited=true
+                    if node.column and (not left or node.column<left.column) then left=node end
+                    last,node=node,node[3]==last and node[4] or node[3]
+                until node==first
+                if not left then return false end
+                if left.entry then parts=parts+1 end
+            end
+        end
         for pass=1,6 do
             for _,v in pairs(vertices) do
                 local a,b=v[3],v[4]
@@ -394,14 +473,26 @@ local function newTrace(f,q,book,actions,N,dense)
             v[1]=math.max(v.x-dx,math.min(v.x+dx,v[1]))
             v[2]=math.max(v.y-dy,math.min(v.y+dy,v[2]))
             v[3],v[4],v.x,v.y,v.nextX,v.nextY=nil,nil,nil,nil,nil,nil
+            v.visited,v.column,v.entry=nil,nil,nil
         end
-        return true
+        return parts
     end
-    local side=N/stride+1
+    local side=cells+1
+    local baseline,refine
     return function()
+        if quick then
+            quick=false
+            checkZero()
+            if failed then return false,failed end
+            if not hitX then return false,zeroCheck end
+        end
         for i=1,128 do
-            if failed then return false,"query failed" end
-            if #queue>480 then return false,"outline too complex" end
+            -- A cell can make eleven fresh queries (two 16-unit binary
+            -- searches plus the origin). Leave one for hit validation.
+            -- Yield between cells, never count a budget stop as a miss.
+            if meter.calls+12>meter.limit then return end
+            if failed then return baseline or false,failed end
+            if #queue>480 then return baseline or false,"outline too complex" end
             if cursor<side*side then
                 local x,y=(cursor%side)*stride,math.floor(cursor/side)*stride
                 local hit=inside(x,y)
@@ -409,11 +500,12 @@ local function newTrace(f,q,book,actions,N,dense)
                 if x<N then seed(x,y,1,0,hit) end
                 if y<N then seed(x,y,0,1,hit) end
                 cursor=cursor+1
-            elseif cursor<side*side+289 then
+            elseif q.x and cursor<side*side+289 then
                 -- Also use the probe's 17x17 grid around the marker. A
                 -- narrow or offset patch can fall between zone samples.
                 local i=cursor-side*side
-                local step=math.max(1,math.floor(N/128+.5))
+                -- A dense retry must also fill gaps in the local grid.
+                local step=math.max(1,math.floor(N/(dense and 256 or 128)+.5))
                 local x=math.floor(q.x*N+.5)+(i%17-8)*step
                 local y=math.floor(q.y*N+.5)+(math.floor(i/17)-8)*step
                 if x>=0 and y>=0 and x<=N and y<=N then
@@ -422,36 +514,60 @@ local function newTrace(f,q,book,actions,N,dense)
                     if y+step<=N then seed(x,y,0,1,hit,step) end
                 end
                 cursor=cursor+1
+            elseif refine and refine<cells*cells then
+                -- The native count is not a polygon count. If it hints at
+                -- another patch, sample each coarse cell center once. A
+                -- changed diagonal seeds a new walk. Reuse the original
+                -- corners and skip every previously visited boundary.
+                local x,y=(refine%cells)*stride,math.floor(refine/cells)*stride
+                local half=stride/2
+                if not inside(x,y) and inside(x+half,y+half) then
+                    seed(x,y,1,1,false,half)
+                end
+                refine=refine+1
             elseif head<=#queue then
                 local cell=queue[head]
                 head=head+1
                 walk(cell[1],cell[2])
             else
-                if #edges<12 or hits==side*side then return false,"no usable boundary" end
-                if not smooth() then return false,"open boundary" end
+                if not hitX then return false,"no hits" end
+                if #edges<12 or hits==side*side then return baseline or false,"no usable boundary" end
+                local parts=smooth()
+                if not parts then return baseline or false,"open boundary" end
+                if baseline then
+                    if parts==0 then return baseline end
+                    parts=parts+baseline.parts
+                    for _,edge in ipairs(baseline.edges) do edges[#edges+1]=edge end
+                end
                 local bands=app.sliceArea(edges)
-                if #bands==0 or #bands>384 then return false,"invalid fill" end
-                return {bands=bands,edges=edges,nearest=nearest,hitX=hitX,hitY=hitY}
+                if #bands==0 or #bands>384 then return baseline or false,"invalid fill" end
+                local mesh={bands=bands,edges=edges,nearest=nearest,hitX=hitX,hitY=hitY,parts=parts}
+                if not baseline and not dense and positive(q.blobs) and q.blobs>parts then
+                    -- Preserve the first good mesh if the extra pass fails.
+                    baseline,refine,vertices,edges=mesh,0,{},{}
+                    return
+                end
+                return mesh
             end
         end
     end
 end
 
 -- Limit rendering cost without discarding an entire large polygon.
-local function adaptiveTrace(f,q,book,actions)
-    local resolution,dense=768,false
-    local step=newTrace(f,q,book,actions,resolution,dense)
+local function adaptiveTrace(f,q,book,actions,meter)
+    local resolution,dense=startingGrid,false
+    local step=newTrace(f,q,book,actions,resolution,dense,meter)
     return function()
         local mesh,reason=step()
         if mesh==false then
             if (reason=="outline too complex" or reason=="invalid fill") and resolution>96 then
                 resolution=resolution/2
-            elseif reason=="no usable boundary" and not dense then
+            elseif (reason=="no usable boundary" or reason=="no hits") and not dense then
                 dense=true
             else
                 return false,reason
             end
-            step=newTrace(f,q,book,actions,resolution,dense)
+            step=newTrace(f,q,book,actions,resolution,dense,meter)
         elseif mesh then
             mesh.resolution=resolution
             return mesh
@@ -467,11 +583,18 @@ local function newAreaLayer(view)
     layer:SetFrameLevel(view:GetFrameLevel()+1)
     layer:EnableMouse(false)
     local fill,lines={},{}
+    local last,px,py,size,width,height
     return function(mesh,part,camera,opacity)
         if not mesh then layer:Hide();return end
         local span=part.width*camera.scale
         local left,top=(part.x-camera.cx)*camera.scale,(part.y-camera.cy)*camera.scale
         layer:SetAlpha(opacity)
+        -- Reopening the same view needs only a Show, even for a complex contour.
+        if mesh==last and left==px and top==py and span==size and camera.W==width and camera.H==height then
+            layer:Show()
+            return layer:IsVisible()
+        end
+        last=nil
         local used=0
         for _,b in ipairs(mesh.bands) do
             local x,X=left+b[1]*span,left+b[2]*span
@@ -509,6 +632,7 @@ local function newAreaLayer(view)
             line:Show()
         end
         for i=n+1,#lines do lines[i]:Hide() end
+        last,px,py,size,width,height=mesh,left,top,span,camera.W,camera.H
         layer:Show()
         return layer:IsVisible()
     end
@@ -523,22 +647,59 @@ function app.NewQuestMap(view,book,actions)
     -- Sample in normalized zone coordinates and project only the final mesh.
     local blob,blobID,blobMap
     local probe,scanner
-    local cache,job={}
-    local areas,renderers={},{}
+    local cache,misses,job={},{}
+    local function miss(q,reason,draw)
+        local k=q.areaKey
+        local m=misses[k] or {}
+        cache[k],misses[k]=false,m
+        m.reason,m.draw,m.retry=reason,draw or "called",nil
+        local transient=retryTrace(q,reason)
+        m.after=transient and GetTime and GetTime()+15
+        if transient and reason~="paint error" and not m.delayed then
+            self.retryDelay=self.retryDelay or 1.5
+        end
+    end
+    -- DrawBlob has no documented return. A completed call is not proof
+    -- of a region. Only coordinate hits can establish that.
+    local meters,total={}, {calls=0,peak=0,draws=0}
+    local function requestBlob(q)
+        local m=meters[q.areaKey] or {calls=0,peak=0,draws=0}
+        meters[q.areaKey]=m
+        total.draws,m.draws=total.draws+1,m.draws+1
+        if not pcall(blob.DrawBlob,blob,q.id,true) then error("DrawBlob error",0) end
+    end
+    local candidates,areas,renderers,displayed={},{},{},{}
+    -- nil means all zones. A missing or restricted player map must never
+    -- fall back to the map under the cursor or the last known zone.
+    local areaZone
+    local function currentOnly() return actions.setting("questAreaScope","all")=="current" end
+    local function scopeZone()
+        if currentOnly() then
+            local id=query(C_Map and C_Map.GetBestMapForUnit,"player")
+            return positive(id) and id or 0
+        end
+    end
+    local warm,wake,recent
+    local reveal,viewAlpha
+    local function revealMap()
+        if reveal then view:SetAlpha(viewAlpha);reveal=nil end
+    end
     local report="No quest area displayed."
     local function stopSampling()
         job,blobID=nil,nil
         if blob then blob:Hide() end
     end
-    local function hideArea()
+    local function hideArea(keepJob)
+        revealMap()
         report="No quest area displayed."
-        stopSampling()
-        areas={}
-        for _,paint in ipairs(renderers) do paint() end
+        if not keepJob then stopSampling() end
+        candidates,areas,displayed={},{},{}
+        for _,paint in pairs(renderers) do paint() end
         self:hoverArea()
     end
     local function createArea()
-        local f=CreateFrame("QuestPOIFrame",nil,view)
+        -- Coordinate queries require a visible parent even while M is closed.
+        local f=CreateFrame("QuestPOIFrame",nil,UIParent)
         f:Hide()
         f:EnableMouse(false)
         f:SetFrameLevel(view:GetFrameLevel()+1)
@@ -565,49 +726,83 @@ function app.NewQuestMap(view,book,actions)
             -- one coordinate system across retries, quests and window resizes.
             if not blobMap then
                 blob:SetSize(1002,668)
-                blob:SetPoint("CENTER",view,"CENTER")
+                blob:SetPoint("CENTER",UIParent,"CENTER")
             end
             blob:DrawNone()
             blob:SetMapID(q.mapID)
             blob:Show()
-            blob:DrawBlob(q.id,true)
+            requestBlob(q)
             blobID,blobMap=q.id,q.mapID
         end
         if not probe and (retry or not job or job.key~=q.areaKey) then
             report="Tracing quest "..q.id.."."
-            job={key=q.areaKey,q=q,retry=retry,wait=true,step=adaptiveTrace(blob,q,book,actions)}
+            local m=meters[q.areaKey]
+            job={key=q.areaKey,q=q,retry=retry,wait=true,meter=m,step=adaptiveTrace(blob,q,book,actions,m)}
         end
     end
 
-    -- One invisible sampler for all intersecting zones. Each completed mesh
-    -- has its own pooled layer and remains visible while the next is traced.
+    -- One sampler, independent of the camera. Never start a second trace
+    -- while a background sample for this same set is still useful.
     local function schedule()
         if blob==false or probe then return end
         if not app.sliceArea then return stopSampling() end
         local best,priority
-        for _,a in ipairs(areas) do
+        for _,a in ipairs(warm or areas) do
             local q=a.q
-            if cache[q.areaKey]==nil then
-                local rank=q.id==self.focusID and 4 or q.id==self.selected and 3
-                    or job and job.key==q.areaKey and 2 or a.onScreen and 1 or 0
+            local failure=misses[q.areaKey]
+            if cache[q.areaKey]==nil or (failure and failure.retry) then
+                local rank=job and job.key==q.areaKey and 4 or q.blobs==0 and -1 or q.id==self.focusID and 3
+                    or q.id==self.selected and 2 or a.onScreen and 1 or 0
                 if not best or rank>priority then best,priority=a,rank end
             end
         end
         if not best then stopSampling()
-        elseif not actions.zooming() then sampleArea(best) end
+        elseif warm or not actions.zooming() then
+            local ok,err=pcall(sampleArea,best)
+            if not ok then
+                stopSampling()
+                miss(best.q,err=="DrawBlob error" and "draw rejected" or "sampler setup failed",
+                    err=="DrawBlob error" and "error" or "not called")
+                report="Quest area sampling failed: "..tostring(err)
+                return schedule()
+            end
+        end
     end
     local function drawArea(a)
         local mesh=cache[a.q.areaKey]
         if not mesh then return end
         local ok,visible=pcall(a.paint,mesh,a.part,camera,self.areaOpacity)
+        a.clipped=ok and not visible
         if ok and visible then
             a.mesh=mesh
             report="Traced quest "..a.q.id.." • "..#mesh.bands.." strips • grid "..mesh.resolution
         elseif not ok then
             a.paint()
-            cache[a.q.areaKey]=false
+            miss(a.q,"paint error")
             report="Quest area drawing failed: "..tostring(visible)
         end
+    end
+    -- A camera pass replaces the candidate list. Only carry over meshes
+    -- that still belong to it, reprojected with the current camera. New
+    -- layers and their hover targets become visible in one Lua callback.
+    local function present()
+        local ready=true
+        if blob~=false and app.sliceArea then
+            for _,a in ipairs(areas) do
+                if a.q.blobs~=0 and cache[a.q.areaKey]==nil then ready=false;break end
+            end
+        end
+        local keep={}
+        for _,a in ipairs(areas) do
+            local key=a.q.areaKey
+            if cache[key] and (ready or displayed[key]) then
+                if not a.mesh then drawArea(a) end
+                if a.mesh then keep[key]=true end
+            else a.mesh=nil;a.paint() end
+        end
+        displayed=keep
+        if ready then revealMap() end
+        return ready
     end
     local function include(q)
         if q.complete then return end
@@ -615,21 +810,48 @@ function app.NewQuestMap(view,book,actions)
         if not r then return end
         local part
         for _,p in ipairs(camera.layers) do if p.data==r.data then part=p;break end end
-        local x,y=place(q)
-        if not part or not x then return end
+        if not part then return end
+        -- Use the map rectangle for culling even if its marker is missing
+        -- or falls outside the chart. Actual hits determine the blue area.
+        local u,v=book:point(q.mapID,q.x or 0,q.y or 0)
+        if not u then return end
+        local x,y=actions.image(part,u,v)
         local scale=camera.scale
         local pixels=part.width*scale/(r.data.size*1600/3)
         local w,h=abs(r.dw)*pixels,abs(r.dn)*pixels*math.cos(r.data.angle)
         local dx,dy=(x-camera.cx)*scale,(y-camera.cy)*scale
-        local left,top=dx-q.x*w,dy-q.y*h
+        local left,top=dx-(q.x or 0)*w,dy-(q.y or 0)*h
         local X,Y=camera.W/2,camera.H/2
         if left>X or top>Y or left+w < -X or top+h < -Y then return end
-        local i=#areas+1
-        renderers[i]=renderers[i] or newAreaLayer(view)
-        local a={q=q,part=part,paint=renderers[i],
-            onScreen=abs(dx)<=X and abs(dy)<=Y}
-        areas[i]=a
-        if cache[q.areaKey] then drawArea(a) else a.paint() end
+        candidates[#candidates+1]={q=q,part=part,onScreen=q.x and abs(dx)<=X and abs(dy)<=Y}
+    end
+
+    -- Filter only the overlay queue. Keep each visible candidate's original
+    -- layer index so removing an earlier zone never shifts or repaints a
+    -- retained mesh. Pins, tracking and the camera stay untouched.
+    local function filterAreas(scope,opening)
+        if areaZone~=scope then self:hoverArea() end
+        areaZone=scope
+        areas=scope and {} or candidates
+        for i,a in ipairs(candidates) do
+            if not scope or a.q.mapID==scope then
+                renderers[i]=renderers[i] or newAreaLayer(view)
+                a.paint=renderers[i]
+                if scope then areas[#areas+1]=a end
+            else
+                a.mesh=nil
+                if renderers[i] then renderers[i]() end
+            end
+        end
+        for i,paint in pairs(renderers) do if i>#candidates then paint() end end
+        if job and scope and job.q.mapID~=scope then stopSampling() end
+        schedule()
+        if not present() and opening and job then
+            -- Only a cold opening can hold the canvas. Never wait on a
+            -- missing contour, zoom animation or the separate map controls.
+            reveal,viewAlpha=.08,view:GetAlpha() or 1
+            view:SetAlpha(0)
+        end
     end
 
     -- Test the same sloped strips used for drawing, including holes.
@@ -672,10 +894,11 @@ function app.NewQuestMap(view,book,actions)
     local function runTrace(step,priority)
         local clock=debugprofilestop
         local start=clock and clock()
-        for i=1,priority and 12 or 4 do
+        for i=1,reveal and 32 or priority and 12 or 4 do
             local result,why=step()
             if result~=nil then return result,why end
-            if start and clock()-start>=(priority and 1.2 or .5) then break end
+            if job.meter.calls+12>job.meter.limit then break end
+            if start and clock()-start>=((reveal or priority) and 1.2 or .5) then break end
         end
     end
     -- Compare a fully transparent frame with the active sampler.
@@ -697,8 +920,9 @@ function app.NewQuestMap(view,book,actions)
         local mesh=self.activeQuest and cache[self.activeQuest.areaKey]
         if mesh then
             local q=self.activeQuest
-            print(("BazMap • Quest %d on %d, marker %.2f, %.2f, nearest area %.2f, %.2f"):format(
-                q.id,q.mapID,q.x*100,q.y*100,mesh.hitX*100,mesh.hitY*100))
+            local marker=q.x and ("%.2f, %.2f"):format(q.x*100,q.y*100) or "unavailable"
+            print(("BazMap • Quest %d on %d, marker %s, nearest area %.2f, %.2f"):format(
+                q.id,q.mapID,marker,mesh.hitX*100,mesh.hitY*100))
         else
             print("BazMap • "..report)
         end
@@ -741,14 +965,15 @@ function app.NewQuestMap(view,book,actions)
         end
         if p.wait then p.wait=false;return end
         -- Dense around the marker, then cover the zone for detached areas.
-        local total=17*17+32*32
+        local localCount=q.x and 289 or 0
+        local total=localCount+32*32
         for i=p.index,math.min(total-1,p.index+63) do
             local x,y
-            if i<289 then
+            if i<localCount then
                 x=math.max(0,math.min(1,q.x+(i%17-8)/128))
                 y=math.max(0,math.min(1,q.y+(math.floor(i/17)-8)/128))
             else
-                x,y=((i-289)%32+.5)/32,(math.floor((i-289)/32)+.5)/32
+                x,y=((i-localCount)%32+.5)/32,(math.floor((i-localCount)/32)+.5)/32
             end
             local hit=sample(p.frame,x,y)
             if hit==nil then
@@ -769,6 +994,12 @@ function app.NewQuestMap(view,book,actions)
         local mode=p.frame==blob and "visible" or "transparent"
         local result=p.failed and "query failed or restricted" or (p.hits.."/"..total.." hits")
         print("BazMap • "..mode.." frame • "..result.." • "..(pass and "PASS" or "inconclusive"))
+        -- An explicit /bazmap questprobe can find a detached area even
+        -- when the count is zero and the short automatic check missed it.
+        local m,t=misses[q.areaKey],meters[q.areaKey]
+        if pass and m and t and m.reason==zeroCheck then
+            t.seedX,t.seedY,m.retry=p.ix,p.iy,true
+        end
         if not pass and p.frame~=blob and blobID==q.id then
             scanner:Hide()
             probe={q=q,frame=blob,index=0,hits=0}
@@ -777,33 +1008,243 @@ function app.NewQuestMap(view,book,actions)
             schedule()
         end
     end
-    local events=CreateFrame("Frame")
-    for _,event in ipairs({"QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_REMOVED","QUEST_TURNED_IN",
-        "QUEST_POI_UPDATE","SUPER_TRACKING_CHANGED","ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"}) do
-        pcall(events.RegisterEvent,events,event)
+    local function traceStep()
+        if job.wait then
+            job.wait=nil
+            if job.retry then
+                -- Refresh after a layout tick before reading the retry.
+                blob:DrawNone()
+                requestBlob(job.q)
+            end
+            return
+        end
+        local q=job.q
+        local result,why=runTrace(job.step,not warm and (q.id==self.focusID or q.id==self.selected))
+        -- A distant objective can be legitimate. Confirm it on a fresh
+        -- draw at the same size before trusting the client coordinates.
+        if result and (not q.x or result.nearest>.10^2) then
+            if not job.retry then sampleArea(job,result);return end
+            job.meter.calls=job.meter.calls+1
+            if read(blob:UpdateMouseOverTooltip(job.retry.hitX,job.retry.hitY))~=q.id then
+                return false,"inconsistent area coordinates"
+            end
+        end
+        return result,why
     end
-    events:SetScript("OnEvent",function(_,event)
-        self.dirty=true
-        if event=="QUEST_POI_UPDATE" then self.areaDirty=true end
-    end)
-    local function scan()
-        local zone=actions.player.data and actions.player.zone
+    local function advanceTrace()
+        if not job or not blobID or (not warm and actions.zooming()) then return end
+        local m=job.meter
+        local before=m.calls
+        local priority=not warm and (job.q.id==self.focusID or job.q.id==self.selected)
+        -- Work limits, not client limits. Failed queries get a slower pass.
+        m.limit=before+(misses[job.key] and 512 or reveal and 3072 or priority and 1536 or 768)
+        local ok,result,why=pcall(traceStep)
+        local calls=m.calls-before
+        m.peak=math.max(m.peak,calls)
+        total.peak,total.calls=math.max(total.peak,calls),total.calls+calls
+        if not ok then why,result=result=="DrawBlob error" and "draw rejected" or "trace error",false end
+        if result==nil then return end
+        if result then
+            cache[job.key],misses[job.key]=result,nil
+        else
+            local q=job.q
+            miss(q,why,why=="draw rejected" and "error" or "called")
+            report="No custom area • quest "..q.id.." • areas reported "..(q.blobs or "unknown").." • "..why
+        end
+        local checkedZero=job.q.blobs==0
+        job=nil
+        schedule()
+        -- The next native draw was started inside this update and will
+        -- already have had a layout pass when we return on the next tick.
+        if job and reveal then job.wait=nil end
+        -- Unconfirmed zero-count exceptions run after the real queue.
+        -- They must not delay the first reveal of known areas.
+        if not warm and (not job or (not checkedZero and job.q.blobs==0)) then present() end
+    end
+    local function scan(zone,opening)
         local rows,key=collect(zone)
-        self.dirty,self.zone=false,zone
-        self.rows=rows
-        local changed=self.key~=key or self.areaDirty
-        if changed then
-            local keep={}
+        local changed=self.key~=key
+        local retry=false
+        local signal=opening or self.logDirty or self.areaDirty
+        if changed or ((signal or self.dataReady) and next(misses)) then
+            local keep,failed,stats={},{},{}
             for _,q in ipairs(rows) do
                 local k=q.areaKey
-                if cache[k] or not self.areaDirty then keep[k]=cache[k] end
+                local m=misses[k]
+                keep[k],failed[k],stats[k]=cache[k],m,meters[k]
+                -- collect() always re-reads the count. A changed count or stage
+                -- gets a fresh key. For an unchanged zero allow one late POI
+                -- and one successful data signal, never a timer or reopen.
+                local ready=self.dataReady and self.dataReady[q.id]
+                if m and ((self.areaDirty and not m.poi) or (ready and not m.data)
+                    or (retryTrace(q,m.reason)
+                        and ((opening and not m.opened) or (self.logDirty and not m.logged)))
+                    or ((signal or ready) and m.after and GetTime()>=m.after)) then
+                    m.retry,retry=true,true
+                    if ready then m.data=true end
+                    if self.areaDirty then m.poi=true end
+                    if opening then m.opened=true elseif self.logDirty then m.logged=true end
+                end
             end
-            cache=keep
-            self.areaDirty=nil
+            cache,misses,meters=keep,failed,stats
         end
-        self.key=key
-        return changed
+        self.logDirty,self.dataReady=nil,nil
+        self.dirty,self.areaDirty,self.zone=false,nil,zone
+        self.key,self.rows=key,rows
+        return changed,retry
     end
+
+    -- Work only after a burst of quest/zone events, or to finish an
+    -- interrupted open. A closed viewer's player and camera can be stale.
+    local events=CreateFrame("Frame",nil,UIParent)
+    local function stopWarm()
+        events:SetScript("OnUpdate",nil)
+        warm,wake=nil,nil
+    end
+    local function warmTick(_,dt)
+        if camera then stopWarm();return end
+        if view:IsVisible() or not actions.setting("questMarkers",true) then
+            stopSampling();stopWarm();return
+        end
+        if wake then
+            wake=wake-dt
+            if wake>0 then return end
+            wake=nil
+            local zone=query(C_Map and C_Map.GetBestMapForUnit,"player")
+            if not positive(zone) then stopSampling();stopWarm();return end
+            if zone~=self.zone then recent=nil end
+            scan(zone)
+            warm={}
+            if #self.rows>0 then book:load() end
+            local nearby=not currentOnly() and recent
+            for _,q in ipairs(self.rows) do
+                local here=q.mapID==zone
+                if not q.complete and book.byID[q.mapID] and (here or nearby and nearby[q.mapID]) then
+                    warm[#warm+1]={q=q,onScreen=here}
+                end
+            end
+            schedule()
+        end
+        advanceTrace()
+        if not job then stopWarm() end
+    end
+    local function queueWarm(delay)
+        if not wake and blob~=false and app.sliceArea then
+            wake=warm and 0 or delay
+            events:SetScript("OnUpdate",warmTick)
+        end
+    end
+    function app.RefreshQuestAreas()
+        if camera then
+            local scope=scopeZone()
+            if scope~=areaZone then filterAreas(scope) end
+        elseif not view:IsVisible() then
+            queueWarm(0)
+        end
+    end
+    for _,event in ipairs({"QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_REMOVED","QUEST_TURNED_IN",
+        "QUEST_POI_UPDATE","QUEST_DATA_LOAD_RESULT","SUPER_TRACKING_CHANGED","ZONE_CHANGED_NEW_AREA",
+        "ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_ENTERING_WORLD"}) do
+        pcall(events.RegisterEvent,events,event)
+    end
+    events:SetScript("OnEvent",function(_,event,id,success)
+        self.dirty=true
+        if event=="QUEST_POI_UPDATE" then self.areaDirty=true end
+        if event=="QUEST_LOG_UPDATE" then self.logDirty=true end
+        if camera and areaZone and (event=="ZONE_CHANGED_NEW_AREA" or event=="ZONE_CHANGED"
+            or event=="ZONE_CHANGED_INDOORS" or event=="PLAYER_ENTERING_WORLD") then
+            app.RefreshQuestAreas()
+        end
+        if event=="QUEST_DATA_LOAD_RESULT" then
+            -- A load notification is not a new quest. Coalesce successes by
+            -- ID, retaining the miss, retry flags and cumulative counters.
+            if read(success) and positive(read(id)) and next(misses) then
+                self.dataReady=self.dataReady or {}
+                self.dataReady[id]=true
+                self.poll=.15
+            end
+        elseif event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN" then
+            -- An abandon and immediate reaccept can have identical coordinates.
+            for _,q in ipairs(self.rows) do
+                if q.id==read(id) then
+                    cache[q.areaKey],misses[q.areaKey],meters[q.areaKey],displayed[q.areaKey],self.key=nil,nil,nil,nil,nil
+                    if job and job.key==q.areaKey then stopSampling() end
+                    break
+                end
+            end
+            self.poll=.15
+        end
+        if not camera and not view:IsVisible() and event~="SUPER_TRACKING_CHANGED" then queueWarm(.12) end
+    end)
+    -- A snapshot only. Do not select quests, redraw the native frame, run
+    -- hit tests, change the global POI map, or mutate the render queue.
+    function app.ReportQuestAreas(arg)
+        local filter=tonumber(arg)
+        local zone=query(C_Map and C_Map.GetBestMapForUnit,"player")
+        local skipped={}
+        local rows=collect(zone,skipped)
+        local current,eligible,visible,zeros={},0,0,0
+        for _,a in ipairs(areas) do
+            current[a.q.areaKey]=a
+            local m=misses[a.q.areaKey]
+            if m and m.reason==zeroCheck and not m.retry then zeros=zeros+1 else eligible=eligible+1 end
+            if a.mesh and not reveal then visible=visible+1 end
+        end
+        local function value(v) return v==nil and "nil" or tostring(v) end
+        local function shown(f) return f and f:IsShown() and 1 or 0 end
+        local function state(q,k,a,m,mesh)
+            if q.skip then return q.skip end
+            if q.complete then return "complete" end
+            if not actions.setting("questMarkers",true) then return "markers off" end
+            if currentOnly() then
+                if not positive(zone) then return "player zone unknown" end
+                if q.mapID~=zone then return "other zone" end
+            end
+            if not camera then return view:IsVisible() and "inactive view" or "map closed" end
+            if self.opacity==0 or self.areaOpacity==0 then return "zoom or chart fade" end
+            if camera.quiet and q.id~=self.selected then return "quiet mode" end
+            if not book.byID[q.mapID] then return "unsupported map" end
+            if not a then
+                for _,r in ipairs(self.rows) do
+                    if r.areaKey==k then return "outside viewport or chart" end
+                end
+                return "awaiting log refresh"
+            end
+            if blob==false or not app.sliceArea then return "sampler unavailable" end
+            if a.mesh then return reveal and "awaiting reveal" or "visible" end
+            if job and job.key==k then return "tracing" end
+            if m and not m.retry then return m.reason==zeroCheck and "zero reported" or "miss" end
+            if not mesh then return "queued" end
+            if a.clipped then return "shape outside viewport" end
+            return "waiting for group"
+        end
+        local globalMap=query(C_QuestLog and C_QuestLog.GetMapForQuestPOIs)
+        print(("BazMap areas [QB3]  player=%s  POI map=%s  scope=%s  log=%s  listed=%d  pins=%d  visible=%d/%d eligible  zero checks=%d"):format(
+            value(zone),value(globalMap),currentOnly() and "current" or "all",value(skipped.total),
+            #rows+#skipped,self.count,visible,eligible,zeros))
+        print(("Trace session  native frames shown=%d/%d  job=%s  DrawBlob=%d  hit tests=%d  peak/tick=%d"):format(
+            shown(blob)+shown(scanner),(blob and 1 or 0)+(scanner and 1 or 0),
+            job and job.q.id or "idle",total.draws,total.calls,total.peak))
+        local printed=false
+        local function line(q)
+            if filter and q.id~=filter then return end
+            local k=q.areaKey
+            local a,m,mesh,t=current[k],misses[k],cache[k],meters[k]
+            local tracing=job and job.key==k
+            local draw=tracing and "called" or m and m.draw or t and "called" or "-"
+            local trace=tracing and "running" or mesh and ("grid "..mesh.resolution.." parts="..mesh.parts) or m and m.reason or "-"
+            local name=type(q.title)=="string" and q.title:gsub("|","||") or "(unnamed)"
+            local count=GetQuestPOIBlobCount and value(q.blobs) or "API absent"
+            print(("%d %s  map=%s (%s) pin=%s blobs=%s  draw=%s x%d  trace=%s  calls=%d peak=%d  [%s]"):format(
+                q.id,name,value(q.mapID),q.source or "-",value(q.pin and q.pin.mapID),count,
+                draw,t and t.draws or 0,trace,t and t.calls or 0,t and t.peak or 0,state(q,k,a,m,mesh)))
+            printed=true
+        end
+        for _,q in ipairs(rows) do line(q) end
+        for _,q in ipairs(skipped) do line(q) end
+        if filter and not printed then print("BazMap areas  No readable entry for quest "..filter) end
+    end
+
     function self:overlap(x,y,hw,hh)
         if not x then return end
         for i=1,self.count do
@@ -852,15 +1293,25 @@ function app.NewQuestMap(view,book,actions)
     end
     function self:clear()
         stopProbe()
+        local closing=not view:IsVisible()
+        if closing and camera then
+            recent={}
+            for _,a in ipairs(areas) do recent[a.q.mapID]=true end
+            if job or self.dirty then queueWarm(0) end
+        end
         camera,self.activeQuest=nil,nil
-        hideArea()
+        hideArea(closing and wake)
         self.count,self.dirty=0,true
         clearFrom(1)
         trail:refresh(nil)
     end
     function self:camera(layers,cx,cy,scale,W,H,hits,quiet,services,transport,group,extra)
-        if not camera then scan() end
-        camera={layers=layers,cx=cx,cy=cy,scale=scale,W=W,H=H}
+        local opening=not camera
+        local zone=actions.player.data and actions.player.zone
+        if opening then stopWarm() end
+        local moved=opening or self.zone~=zone
+        if moved or self.dirty then scan(zone,opening) end
+        camera={layers=layers,cx=cx,cy=cy,scale=scale,W=W,H=H,quiet=quiet}
         trail:refresh(camera,true)
         self.count=0
         self.selected=selected()
@@ -884,7 +1335,7 @@ function app.NewQuestMap(view,book,actions)
             end
         end
         local function show(q,active)
-            local u,v=place(q)
+            local u,v=place(q.pin)
             if not u then return end
             local x,y=(u-cx)*scale,(v-cy)*scale
             if abs(x)>W*.5 or abs(y)>H*.5 then return end
@@ -941,56 +1392,48 @@ function app.NewQuestMap(view,book,actions)
         end
         clearFrom(self.count+1)
         if self.areaOpacity==0 then hideArea();return end
-        areas={}
+        candidates={}
         if self.activeQuest then include(self.activeQuest) end
         if not quiet then
             for _,q in ipairs(self.rows) do if q.id~=self.selected then include(q) end end
         end
-        for i=#areas+1,#renderers do renderers[i]() end
-        schedule()
+        local scope=areaZone
+        if moved or currentOnly()~=(scope~=nil) then scope=scopeZone() end
+        filterAreas(scope,opening)
     end
     function self:tick(dt)
         if not camera then return end
-        if probe then stepProbe()
-        elseif job and job.wait then
-            job.wait=nil
-            if job.retry then
-                -- Refresh after a layout tick before reading the retry.
-                blob:DrawNone()
-                blob:DrawBlob(job.q.id,true)
+        self.poll,self.elapsed=self.poll+dt,self.elapsed+dt
+        local zone=actions.player.data and actions.player.zone
+        if self.poll>=.15 or self.zone~=zone or (job and self.dirty) then
+            self.poll=0
+            local changed,retry
+            if areaZone and (self.zone~=zone or areaZone~=zone) then app.RefreshQuestAreas() end
+            if self.dirty or self.zone~=zone then changed,retry=scan(zone) end
+            if changed or selected()~=self.selected then actions.draw()
+            else
+                if retry then schedule() end
+                trail:refresh(camera,false)
             end
-        elseif job and blobID and not actions.zooming() then
-            local q=job.q
-            local ok,result,why=pcall(runTrace,job.step,q.id==self.focusID or q.id==self.selected)
-            if not ok then why,result=tostring(result),false end
-            -- A distant objective can be legitimate. Confirm it on a fresh
-            -- draw at the same size before trusting the client coordinates.
-            if result and result.nearest>.10^2 then
-                if not job.retry then
-                    sampleArea(job,result)
-                    return
+        end
+        if self.retryDelay then
+            self.retryDelay=self.retryDelay-dt
+            if self.retryDelay<=0 then
+                self.retryDelay=nil
+                for _,a in ipairs(areas) do
+                    local m=misses[a.q.areaKey]
+                    if m and m.reason~="paint error" and not m.delayed and retryTrace(a.q,m.reason) then
+                        m.delayed,m.retry=true,true
+                    end
                 end
-                local valid,id=pcall(blob.UpdateMouseOverTooltip,blob,job.retry.hitX,job.retry.hitY)
-                if not valid or (issecretvalue and issecretvalue(id)) or id~=q.id then
-                    result,why=false,"inconsistent area coordinates"
-                end
-            end
-            if result~=nil then
-                cache[job.key]=result
-                if result then
-                    for _,a in ipairs(areas) do if a.q.areaKey==job.key then drawArea(a);break end end
-                else
-                    report="No custom area • quest "..q.id.." • areas reported "..(q.blobs or "unknown").." • "..why
-                end
-                job=nil
                 schedule()
             end
         end
-        self.poll,self.elapsed=self.poll+dt,self.elapsed+dt
-        if self.poll>=.15 then
-            self.poll=0
-            local changed=(self.dirty or self.zone~=(actions.player.data and actions.player.zone)) and scan()
-            if changed or selected()~=self.selected then actions.draw() else trail:refresh(camera,false) end
+        if probe then stepProbe()
+        elseif job then advanceTrace() end
+        if reveal then
+            reveal=reveal-dt
+            if reveal<=0 or actions.zooming() then revealMap() end
         end
         if self.elapsed>=1/30 then trail:tick(self.elapsed);self.elapsed=0 end
         if self.focus and self.wait then

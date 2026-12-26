@@ -248,7 +248,7 @@ local function newShortcuts(state,bar,actions)
     end
     return register
 end
-function app.NewLayers(bar,actions,open,close,search)
+function app.NewLayers(bar,actions,open,close,search,explorer,syncFog)
     local state={quiet=false}
     local savedSetting=actions.setting
     local function temporarySetting(key,default)
@@ -310,7 +310,45 @@ function app.NewLayers(bar,actions,open,close,search)
     -- Use the same atlas as Forever's minimap. Keep a named button for
     -- bindings and expose the preset state separately from its artwork.
     local toggle,icon=S.mapTool(bar,"Layers")
-    toggle:SetPoint("RIGHT",-2,0)
+    local fogWidth=explorer and 30 or 0
+    state.toolWidth=(app.NewCutaways and 30 or 0)+fogWidth
+    toggle:SetPoint("RIGHT",-2-state.toolWidth,0)
+    if app.NewCutaways then
+        local interiors=S.mapTool(bar,"Interiors",136248) -- Trade_Mining
+        interiors:SetPoint("RIGHT",-2-fogWidth,0)
+        local function enabled() return savedSetting("caveCutaways",true)~=false end
+        function state:updateInteriors()
+            interiors:SetAlpha(enabled() and 1 or .5)
+        end
+        interiors:SetScript("OnShow",function() state:updateInteriors() end)
+        describe(interiors,"Toggle interiors",function()
+            return enabled() and "Click to hide caves, mines and tunnels." or "Click to show caves, mines and tunnels."
+        end)
+        interiors:SetScript("OnClick",function(self)
+            if not (app.host and app.host.Set) then return end
+            app.host:Set("caveCutaways",not enabled())
+            if GameTooltip:IsOwned(self) then self.describe() end
+        end)
+        state:updateInteriors()
+    end
+    if explorer then
+        local fog=S.mapTool(bar,"Fog of war","Interface\\Icons\\Spell_Nature_Sleep")
+        fog:SetPoint("RIGHT",-2,0)
+        function state:updateFog()
+            fog:SetAlpha(explorer:shading() and 1 or .5)
+        end
+        describe(fog,"Fog of war",function()
+            return explorer:shading() and "Click to hide unexplored area shading." or "Click to shade unexplored areas at all zoom levels."
+        end)
+        fog:SetScript("OnShow",function() state:updateFog() end)
+        fog:SetScript("OnClick",function(self)
+            explorer:toggle()
+            state:updateFog()
+            syncFog()
+            if GameTooltip:IsOwned(self) then self.describe() end
+        end)
+        state:updateFog()
+    end
     local badge=S.text(toggle,14,S.gold,"CENTER","OUTLINE")
     badge:SetPoint("TOPRIGHT",5,5)
     toggle:SetScript("OnClick",function(_,button)

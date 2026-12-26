@@ -217,6 +217,7 @@ end
 -- Sample the player independently of the cursor. Restricted or absent
 -- coordinates must never leave a stale arrow on a different continent.
 local player={}
+local caves=app.NewCutaways and app.NewCutaways(view,localPoint)
 local tram=app.NewTram and app.NewTram(view,book,imagePoint)
 local function checkTram()
     player.inTram=nil
@@ -325,7 +326,7 @@ local function refreshPlayer()
     corpse:update()
     -- Closed-map ship commands can follow an instance change.
     if not frame:IsShown() then checkTram() end
-    player.tram=nil
+    player.tram,player.caveZ=nil,nil
     if player.inTram then
         player.data,player.instance,player.n,player.w,player.facing,player.zone=nil,nil,nil,nil,nil,nil
         local ok,n,w=pcall(rider)
@@ -342,6 +343,7 @@ local function refreshPlayer()
     end
     player.data,player.u,player.v,player.zone,player.x,player.y=data,u,v,zone,x,y
     player.instance,player.n,player.w=id,n,w
+    if caves and setting("caveCutaways",true)~=false then player.caveZ=caves:playerZ(player,readable) end
     local facingOK,facing=pcall(GetPlayerFacing)
     player.facing=facingOK and readable(facing) and facing or nil
 end
@@ -361,6 +363,9 @@ local function playerPoint()
     local part=partFor(player.data)
     if part then
         local x,y=imagePoint(part,player.u,player.v)
+        if player.caveZ and setting("caveCutaways",true)~=false then
+            y=caves:adjust(part,player,scale,y,height(part.data,player.u,player.v))
+        end
         if onMap(x,y) then return x,y,part end
     end
 end
@@ -735,68 +740,8 @@ end
 -- terrain levels but below the Maelstrom and all navigation overlays.
 local ocean={}
 local oceanEnabled
--- Extend just the deep water. The west sheet contains an opaque offshore
--- strip at x=124..604, y=124..1924. Use its long axis along each edge.
--- Crossfade before the baked falloff so there is no dark line at the join.
-local offshore={}
-local function fringe(slot,vertical,start,finish,across,span,from,to,fade)
-    local sheet=offshore[slot]
-    local lo,hi=max(0,min(start,finish)),min(vertical and H or W,max(start,finish))
-    if hi<=lo then
-        if sheet then sheet:Hide() end
-        return
-    end
-    if not sheet then
-        sheet=view:CreateTexture(nil,"ARTWORK",nil,1)
-        if sheet.SetSnapToPixelGrid then sheet:SetSnapToPixelGrid(false) end
-        if sheet.SetTexelSnappingBias then sheet:SetTexelSnappingBias(0) end
-        sheet.bound=false
-        offshore[slot]=sheet
-    end
-    if not sheet.bound then
-        sheet:SetTexture((app.hdArt or "Interface\\AddOns\\BazMapSD\\Tiles\\").."Ocean0.blp")
-        sheet.bound=true
-    end
-    local a,b=(lo-start)/(finish-start),(hi-start)/(finish-start)
-    local u,v=(from+(to-from)*a)/2048,(from+(to-from)*b)/2048
-    local s,t=(124-1800*across/span)/2048,(124+1800*((vertical and W or H)-across)/span)/2048
-    sheet:ClearAllPoints()
-    if vertical then
-        sheet:SetTexCoord(u,s,v,s,u,t,v,t)
-        sheet:SetPoint("TOPLEFT",view,"TOPLEFT",0,-lo)
-        sheet:SetSize(W,hi-lo)
-    else
-        sheet:SetTexCoord(u,v,s,t)
-        sheet:SetPoint("TOPLEFT",view,"TOPLEFT",lo,0)
-        sheet:SetSize(hi-lo,H)
-    end
-    if fade and (a~=sheet.a or b~=sheet.b) then
-        -- A vertical gradient runs from bottom to top in the UI.
-        local first,last=vertical and b or a,vertical and a or b
-        sheet:SetGradient(vertical and "VERTICAL" or "HORIZONTAL",
-            CreateColor(1,1,1,first),CreateColor(1,1,1,last))
-        sheet.a,sheet.b=a,b
-    end
-    sheet:Show()
-end
-local function extendOcean(slot,vertical,start,join,finish,across,span)
-    -- Keep the samples fixed to the chart during ordinary pans. Even a
-    -- very wide or tall window must fit inside the clean offshore crop.
-    local limit=vertical and H or W
-    local edge=max(limit,across+span)
-    across=min(0,across)
-    span=edge-across
-    if start<join then finish=max(limit,finish) else finish=min(0,finish) end
-    fringe(slot,vertical,start,join,across,span,124,204,true)
-    fringe(slot+1,vertical,join,finish,across,span,204,604,false)
-end
 local function releaseOcean()
     for _,sheet in pairs(ocean) do
-        sheet:Hide()
-        sheet:SetTexture(nil)
-        sheet.bound=false
-    end
-    for _,sheet in pairs(offshore) do
         sheet:Hide()
         sheet:SetTexture(nil)
         sheet.bound=false
@@ -845,12 +790,6 @@ local function placeOcean()
             sheet:Show()
         elseif sheet then sheet:Hide() end
     end
-    local k=scale/68
-    local x0,y0=W/2-cx*scale,H/2-cy*scale
-    extendOcean(1,false,x0-9*k,x0-14*k,x0-39*k,y0-9*k,61*k)
-    extendOcean(3,false,x0+77*k,x0+82*k,x0+107*k,y0-9*k,61*k)
-    extendOcean(5,true,y0+.5*k,y0-2*k,y0-24*k,x0-17*k,102*k)
-    extendOcean(7,true,y0+42.5*k,y0+45*k,y0+67*k,x0-17*k,102*k)
 end
 -- Bounds of visible land and offshore islands in the combined chart.
 local west={"Kalimdor","kalimdor",14.75/68,21.5/68,24/68,41/68}
@@ -1024,19 +963,29 @@ local function zoomCommand(arg)
     zoomPanel:Show()
 end
 ferry=app.NewFerry and app.NewFerry(view,localPoint,player)
+-- Center each axis independently when the viewport spans the entire
+-- chart. Only the baked side margins can show beyond the chart then.
+local function boundedCenter(x,y)
+    if combined then
+        if scale<=minimumScale() then return .5,aspect*.5 end
+        -- Stay in the original chart. A wide viewport can use the baked
+        -- side margins up to the point where the ocean begins to fade.
+        local halfX,halfY=W/(2*scale),min(aspect*.5,H/(2*scale))
+        local left=min(.5,max(halfX-8.5/68,min(halfX,west[3])))
+        local right=max(.5,min(1+8.5/68-halfX,max(1-halfX,east[3])))
+        return clamp(x,left,right),clamp(y,halfY,aspect-halfY)
+    end
+    if following then return x,y end
+    local halfX,halfY=min(.5,W/(2*scale)),min(aspect*.5,H/(2*scale))
+    return clamp(x,halfX,1-halfX),clamp(y,halfY,aspect-halfY)
+end
 local function draw()
     local start=perf.enabled and perf.clock()
-    local halfX,halfY=min(.5,W/(2*scale)),min(aspect*.5,H/(2*scale))
-    if not following then
-        if combined and scale<=minimumScale() then
-            cx,cy=.5,aspect*.5
-        elseif combined then
-            cx=clamp(cx,min(halfX,west[3]),max(1-halfX,east[3]))
-            cy=clamp(cy,halfY,max(aspect-halfY,east[4]))
-        else
-            cx,cy=clamp(cx,halfX,1-halfX),clamp(cy,halfY,aspect-halfY)
-        end
+    if combined then
+        local minimum=minimumScale()
+        scale,goal=max(scale,minimum),max(goal,minimum)
     end
+    cx,cy=boundedCenter(cx,cy)
     local level,blend=tileLevels(scale*view:GetEffectiveScale()/baseSide,map.maxLevel+(hd and combined and 1 or 0))
     layers[3]=nil
     overview:draw()
@@ -1050,6 +999,9 @@ local function draw()
     end
     local showTram=tram and combined and nav and (player.inTram or nav:trams()) and not nav:quiet()
         and not (sketch and sketch.active) and not (nav.floors and nav.floors.active) and tram:bind(layers)
+    if caves then
+        caves:draw(setting("caveCutaways",true)~=false and layers,cx,cy,scale,W,H)
+    end
     paintCity(showTram)
     placeOcean()
     placeStorm()
@@ -1128,8 +1080,10 @@ end
 -- every pan, route, search and player jump would have to invalidate.
 local function fittedContinent()
     if not combined or following then return end
-    local p=cx==west[3] and west or cx==east[3] and east
-    if p and cy==p[4] and scale==placeScale(p) then return p end
+    for _,p in ipairs({west,east}) do
+        local x,y=boundedCenter(p[3],p[4])
+        if cx==x and cy==y and scale==placeScale(p) and scale>minimumScale() then return p end
+    end
 end
 local function reset()
     steps:clear()
@@ -1266,6 +1220,8 @@ local function resizeView(width,height)
             return frameFlight(plan)
         end
         local minimum=minimumScale()
+        if focus then cx,cy=focus[3],focus[4]
+        elseif overview then cx,cy=.5,aspect*.5 end
         scale=focus and placeScale(focus) or overview and minimum or clamp(scale*W/oldWidth,minimum,maximumScale())
         goal=scale
         if nav then nav:revealEditor() end
@@ -1610,12 +1566,15 @@ if atlas then
     local maps=button("Maps",-34,79,function(self,which)
         if which=="RightButton" then return copyView(0,0) end
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-        nav:close();menu:SetShown(not menu:IsShown())
+        if menu:IsShown() then menu:Hide();return end
+        nav:close()
+        menu:open(self)
     end)
     maps:RegisterForClicks("RightButtonUp","LeftButtonUp")
     maps:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_TOP")
         GameTooltip:SetText("Maps")
+        GameTooltip:AddLine("Browse continents, zones and cities.",1,1,1)
         GameTooltip:AddLine("Right-click to copy this view for the local web viewer.",1,.82,0,true)
         GameTooltip:AddLine("Ctrl-Shift-click the map to mark a specific spot.",1,1,1,true)
         GameTooltip:Show()
@@ -1692,39 +1651,31 @@ if atlas then
             end
         end
     end
-    local hasTools=app.NewExplorer or (app.NewSketch and view.CreateLine)
-    menu=S.window(footer,{title="Maps",width=384,height=hasTools and 192 or 156,
-        footerHeight=hasTools and 36 or 0,opacity=.98})
-    menu:SetFrameLevel(view:GetFrameLevel()+8)
-    menu:Hide()
-    menu:SetPoint("BOTTOM",maps,"TOP",0,5)
-    -- Keep the same destinations as search, grouped by the scale of the view.
-    local function column(title,x,keys)
-        local heading=S.text(menu,13,S.gold)
-        heading:SetPoint("TOPLEFT",menu,"TOPLEFT",x+7,-31)
-        for i,key in ipairs(keys) do
-            local row=CreateFrame("Button",nil,menu)
-            row:SetSize(174,24)
-            row:SetPoint("TOPLEFT",menu,"TOPLEFT",x,-49-24*(i-1))
-            local label=S.text(row,12,S.paper)
-            label:SetPoint("LEFT",row,"LEFT",7,0)
-            row:SetFontString(label)
-            for _,p in ipairs(places) do
-                if p[2]==key then row:SetText(p[1]);break end
-            end
-            local glow=row:CreateTexture(nil,"HIGHLIGHT")
-            glow:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-            glow:SetBlendMode("ADD")
-            glow:SetAlpha(.55)
-            glow:SetAllPoints(row)
-            row:SetScript("OnClick",function() jump(key) end)
-        end
+    -- BazLib returns a native menu proxy. The client can close and reuse it
+    -- on escape, outside clicks or when another addon opens a menu.
+    menu={}
+    function menu:IsShown()
+        return self.active and self.active:IsShown()
     end
-    column("World & Continents",12,{"world","kalimdor","ek","maelstrom"})
-    column("Local Maps",198,{"elwynn","stormwind","drowned","zephras"})
-    if app.NewExplorer then
-        local explore=S.button(menu.footer,"Explore",174,24,function() nav:search("explore") end)
-        explore:SetPoint("LEFT",menu.footer,"LEFT",2,0)
+    function menu:Hide()
+        if self.active then self.active:Close() end
+    end
+    local hooked=setmetatable({},{__mode="k"})
+    function menu:open(owner)
+        local ok,popup=app.windowHost:OpenContextMenu(owner,function(_,root)
+            nav:mapMenu(root)
+            if app.NewExplorer or sketch then root:CreateDivider() end
+            if app.NewExplorer then root:CreateButton("Explore",function() nav:search("explore") end) end
+            if sketch then root:CreateButton("Draw",function() sketch:start() end) end
+        end)
+        if not ok then return end
+        self.active=popup
+        if popup and not hooked[popup] then
+            hooked[popup]=true
+            popup:HookScript("OnHide",function(f)
+                if menu.active==f then menu.active=nil end
+            end)
+        end
     end
     if app.NewSketch and view.CreateLine then
         sketch=app.NewSketch(view,draw)
@@ -1736,8 +1687,6 @@ if atlas then
             dragX,anchorX,tapX,goal=nil,nil,nil,scale
             self:open(pin)
         end
-        local drawButton=S.button(menu.footer,"Draw",174,24,function() sketch:start() end)
-        drawButton:SetPoint("RIGHT",menu.footer,"RIGHT",-2,0)
     end
     nav=app.NewNavigation(view,book,places,{
         sketch=sketch,ferry=ferry,
@@ -2120,7 +2069,10 @@ frame:SetScript("OnUpdate",function(_,dt)
             local x,y=playerPoint()
             if not x then
                 centerPlayer()
-            elseif x~=cx or y~=cy then
+            else
+                x,y=boundedCenter(x,y)
+            end
+            if x and (x~=cx or y~=cy) then
                 cx,cy=x,y
                 preferredZone=player.zone
                 anchorX=nil

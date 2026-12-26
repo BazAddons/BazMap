@@ -15,6 +15,15 @@ function app.NewGather(view,book,actions)
     local self={pool={},count=0}
     local enabled,cache,grid={},{},{}
     local hover,owner
+    -- Pooled textures can change nodes between cursor samples.
+    local shown={}
+    local function sameNodes(items)
+        if #items~=shown.count then return false end
+        for i=1,min(5,#items) do
+            if shown[i]~=items[i] then return false end
+        end
+        return true
+    end
     local function clear()
         if owner and GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
         hover=nil
@@ -24,7 +33,12 @@ function app.NewGather(view,book,actions)
             for i=1,self.count do
                 local m=self.pool[i]
                 if m:IsShown() and abs(x-m.dx)<=m.radius and abs(y-m.dy)<=m.radius then
-                    if hover==m and GameTooltip:IsOwned(owner) then return true end
+                    if hover and sameNodes(m.items) and GameTooltip:IsOwned(owner) and GameTooltip:IsShown() then
+                        hover=m
+                        return true
+                    end
+                    shown.count=#m.items
+                    for j=1,5 do shown[j]=m.items[j] end
                     hover=m
                     owner=owner or CreateFrame("Frame",nil,view)
                     GameTooltip:SetOwner(owner,"ANCHOR_CURSOR")
@@ -75,7 +89,6 @@ function app.NewGather(view,book,actions)
     function self:draw(layers,cx,cy,scale,W,H,extra,hide,blocked)
         local old=self.count
         self.count=0
-        if hover then clear() end
         local any=false
         if not hide then
             for i,s in ipairs(app.gatherOptions) do
@@ -147,6 +160,7 @@ function app.NewGather(view,book,actions)
                 end
             end
         end
+        if self.count==0 and hover then clear() end
         for i=self.count+1,old do
             app.ink.markerRim(self.pool[i])
             self.pool[i]:Hide()

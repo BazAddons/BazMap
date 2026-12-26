@@ -181,12 +181,12 @@ function app.NewTransport(view,book,actions)
             clockOwner=nil
             return
         end
-        if GetServerTime()~=clockSecond then self:tooltip(clockOwner,clockStop,clockAnchor,clockGroup) end
+        if GetServerTime()~=clockSecond then self:tooltip(clockOwner,clockStop,clockAnchor,clockGroup,true) end
     end
-    function travel:tooltip(owner,p,anchor,group)
+    function travel:tooltip(owner,p,anchor,group,refresh)
         clockOwner=nil
         if p.flight then return app.flights:tooltip(owner,p,anchor) end
-        GameTooltip:SetOwner(owner,anchor)
+        if refresh then GameTooltip:ClearLines() else GameTooltip:SetOwner(owner,anchor) end
         GameTooltip:SetText(p.dock or p.name)
         GameTooltip:AddLine(fmt("%s  ·  %s",p.kind=="Tram" and "Deeprun Tram" or p.kind,p.access),1,.82,0)
         local T=app.timetable
@@ -343,14 +343,34 @@ function app.NewTransport(view,book,actions)
             if m.zoomAlpha>=.45 and abs(x-m.dx)<=radius and abs(y-m.dy)<=radius then return m end
         end
     end
+    -- Layout reuses marker textures and rewrites their stop lists in place.
+    local shownStops,shownMixed,hoverX,hoverY={}
+    local function sameStops(m)
+        if not m or m.mixed~=shownMixed or #m.stops~=#shownStops then return false end
+        for i,p in ipairs(shownStops) do
+            if m.stops[i]~=p then return false end
+        end
+        return true
+    end
+    local function drawRoute(group)
+        if not travel.preview and not shownMixed and not group[1].entrance and not group[1].flight
+            and actions.setting("transportRoutes",true) then
+            local visible={cost=0}
+            for _,p in ipairs(group) do trace(tracks[p.route],p.via,layers,cx,cy,scale,W,H,visible,p) end
+            paint(visible,W,H)
+        end
+    end
     function travel:hover(x,y)
+        hoverX,hoverY=x,y
         local m=self:hit(x,y)
-        if hovering==m then return end
+        if hovering==m and (not m or GameTooltip:IsOwned(view) and GameTooltip:IsShown()) then return end
         if not self.preview then clear() end
         if hovering and GameTooltip:IsOwned(view) then GameTooltip:Hide() end
         hovering=m
         if not m then return end
         local group=m.stops
+        shownMixed=m.mixed
+        for i=1,math.max(#shownStops,#group) do shownStops[i]=group[i] end
         if m.mixed then
             GameTooltip:SetOwner(view,"ANCHOR_CURSOR")
             GameTooltip:SetText(fmt(group[1].entrance and "%d destinations" or "%d travel options",#group))
@@ -366,11 +386,7 @@ function app.NewTransport(view,book,actions)
         end
         if group[1].entrance then return self.entrances:tooltip(view,group[1],"ANCHOR_CURSOR") end
         self:tooltip(view,group[1],"ANCHOR_CURSOR",group)
-        if not self.preview and not group[1].flight and actions.setting("transportRoutes",true) then
-            local visible={cost=0}
-            for _,p in ipairs(group) do trace(tracks[p.route],p.via,layers,cx,cy,scale,W,H,visible,p) end
-            paint(visible,W,H)
-        end
+        drawRoute(group)
     end
     function travel:visit(p)
         local dest=p.next
@@ -583,7 +599,7 @@ function app.NewTransport(view,book,actions)
         return changed or self.offset
     end
     function travel:draw(parts,a,b,s,w,h,hits,services,plan,extra,quiet,left,width,bottom)
-        self:hover()
+        if hovering and not self.preview then clear() end
         tripLeft,tripRight,tripBottom=left,left and left+width,bottom
         lastX,lastY,lastR,self.offset=nil,nil,nil,false
         if self.preview then
@@ -687,6 +703,16 @@ function app.NewTransport(view,book,actions)
                 badge:Show()
             elseif badge then badge:Hide() end
             m.clusterSize=n
+        end
+        if hovering then
+            local m=self:hit(hoverX,hoverY)
+            if sameStops(m) then
+                if clockOwner==view then clockGroup=m.stops end
+                hovering=m
+                drawRoute(m.stops)
+            else
+                self:hover()
+            end
         end
     end
     return travel

@@ -47,6 +47,10 @@ if app.BazHost then
         if db.openView==nil and db.centerOnOpen==false then db.openView="world" end
         db.centerOnOpen=nil
         db.ferryPreview=nil
+        if db.fogStrengthMigrated~=2 then
+            if db.discoveryOpacity==.8 or (not db.fogStrengthMigrated and db.discoveryOpacity==.45) then db.discoveryOpacity=nil end
+            db.fogStrengthMigrated=2
+        end
     end
     app.windowHost=app.BazHost:Create({title="BazMap",db="BazMapDB",slash={"/bazmap"},keep={"pins","lastPinID"},migrate=migrate})
 end

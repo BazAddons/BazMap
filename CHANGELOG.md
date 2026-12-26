@@ -1,3 +1,8 @@
+# BazMap v009
+
+- Improved quest area display, exploration tracking and navigation overlays.
+- Gave the flight timer more room beside the window controls and simplified the countdown.
+
 # BazMap v008
 
 - Zoom in to see quest objective areas where available. Hover a blue area for quest details, or click a quest marker to start or stop routing with BazGPS.
